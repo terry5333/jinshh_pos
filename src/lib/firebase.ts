@@ -1,4 +1,5 @@
 import { initializeApp, getApps, type FirebaseApp } from 'firebase/app';
+import { getAuth, signInAnonymously, type Auth } from 'firebase/auth';
 import {
   getFirestore,
   doc,
@@ -28,16 +29,42 @@ export function isFirebaseConfigured(): boolean {
 
 let cachedApp: FirebaseApp | null = null;
 let cachedDb: Firestore | null = null;
+let cachedAuth: Auth | null = null;
+let authPromise: Promise<void> | null = null;
 
-export function getFirebaseDb(): Firestore | null {
+function ensureFirebaseApp(): FirebaseApp | null {
   if (!isFirebaseConfigured()) return null;
   if (!cachedApp) {
     cachedApp = getApps().length > 0 ? getApps()[0] : initializeApp(firebaseConfig);
   }
+  return cachedApp;
+}
+
+export function getFirebaseDb(): Firestore | null {
+  const app = ensureFirebaseApp();
+  if (!app) return null;
   if (!cachedDb) {
-    cachedDb = getFirestore(cachedApp);
+    cachedDb = getFirestore(app);
   }
   return cachedDb;
+}
+
+async function ensureFirebaseAuth(): Promise<void> {
+  const app = ensureFirebaseApp();
+  if (!app) return;
+  if (!cachedAuth) {
+    cachedAuth = getAuth(app);
+  }
+  if (cachedAuth.currentUser) return;
+  if (!authPromise) {
+    authPromise = signInAnonymously(cachedAuth)
+      .then(() => undefined)
+      .catch((err) => {
+        authPromise = null;
+        throw err;
+      });
+  }
+  return authPromise;
 }
 
 const FIRESTORE_COLLECTION = 'warmpos_state';
@@ -50,23 +77,41 @@ export function subscribePosStateRemote(
   const db = getFirebaseDb();
   if (!db) return null;
 
-  const ref = doc(db, FIRESTORE_COLLECTION, FIRESTORE_DOC_ID);
-  return onSnapshot(
-    ref,
-    (snap) => {
-      if (snap.exists()) {
-        onData(snap.data() as PosDatabaseState);
+  let unsubSnapshot: (() => void) | null = null;
+  let cancelled = false;
+
+  void ensureFirebaseAuth()
+    .then(() => {
+      if (cancelled) return;
+      const ref = doc(db, FIRESTORE_COLLECTION, FIRESTORE_DOC_ID);
+      unsubSnapshot = onSnapshot(
+        ref,
+        (snap) => {
+          if (snap.exists()) {
+            onData(snap.data() as PosDatabaseState);
+          }
+        },
+        (error) => {
+          onError(error);
+        }
+      );
+    })
+    .catch((err) => {
+      if (!cancelled) {
+        onError(err instanceof Error ? err : new Error(String(err)));
       }
-    },
-    (error) => {
-      onError(error);
-    }
-  );
+    });
+
+  return () => {
+    cancelled = true;
+    unsubSnapshot?.();
+  };
 }
 
 export async function pushPosStateRemote(state: PosDatabaseState): Promise<void> {
   const db = getFirebaseDb();
   if (!db) return;
+  await ensureFirebaseAuth();
   const ref = doc(db, FIRESTORE_COLLECTION, FIRESTORE_DOC_ID);
   // Strip undefined fields safely before writing to Firestore
   const cleanState = JSON.parse(JSON.stringify(state)) as PosDatabaseState;

@@ -1,0 +1,83 @@
+rules_version = '2';
+service cloud.firestore {
+  // ===============================================================
+  // Assumed Data Model
+  // ===============================================================
+  //
+  // Collection: warmpos_state
+  // Document ID: main
+  // Fields:
+  //   - employees: list (required, <= 100 entries) - Employee records with patternHash
+  //   - categories: list (required, <= 50 entries) - Product categories
+  //   - products: list (required, <= 300 entries) - Menu items and stock counts
+  //   - orders: list (required, <= 1000 entries) - Active, completed, and voided orders
+  //   - heldOrders: list (required, <= 200 entries) - Temporarily held orders
+  //   - members: list (required, <= 1000 entries) - Loyalty member records
+  //   - auditLogs: list (required, <= 500 entries) - Sensitive action audit trail
+  //   - linePreviews: list (required, <= 100 entries) - LINE Flex Message preview history
+  //   - orderSequence: int (required, >= 1) - Monotonic daily ticket sequence number
+  //
+  // ===============================================================
+
+  match /databases/{database}/documents {
+
+    // ===============================================================
+    // Helper Functions
+    // ===============================================================
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    function hasRequiredFields(fields) {
+      return request.resource.data.keys().hasAll(fields);
+    }
+
+    function hasOnlyAllowedFields(fields) {
+      return request.resource.data.keys().hasOnly(fields);
+    }
+
+    function isValidList(list, maxSize) {
+      return list is list && list.size() <= maxSize;
+    }
+
+    // Domain Validator (enforced on both create and update)
+    function isValidPosState(data) {
+      let allowedFields = [
+        'employees',
+        'categories',
+        'products',
+        'orders',
+        'heldOrders',
+        'members',
+        'auditLogs',
+        'linePreviews',
+        'orderSequence'
+      ];
+      return hasOnlyAllowedFields(allowedFields) &&
+        hasRequiredFields(allowedFields) &&
+        isValidList(data.employees, 100) &&
+        isValidList(data.categories, 50) &&
+        isValidList(data.products, 300) &&
+        isValidList(data.orders, 1000) &&
+        isValidList(data.heldOrders, 200) &&
+        isValidList(data.members, 1000) &&
+        isValidList(data.auditLogs, 500) &&
+        isValidList(data.linePreviews, 100) &&
+        data.orderSequence is int &&
+        data.orderSequence >= 1;
+    }
+
+    // Prototype Rule: Requires Firebase Auth session (e.g., Anonymous/Staff Auth)
+    // and enforces strict top-level schema & bounded list sizes on warmpos_state/main.
+    match /warmpos_state/main {
+      allow read: if isAuthenticated();
+      allow create, update: if isAuthenticated() && isValidPosState(request.resource.data);
+      allow delete: if false;
+    }
+
+    // Default deny all other collections and documents
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}
