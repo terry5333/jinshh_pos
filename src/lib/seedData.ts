@@ -1,0 +1,443 @@
+import { hashPattern } from './crypto';
+import type {
+  Category,
+  Employee,
+  Member,
+  ModifierGroup,
+  Order,
+  PosDatabaseState,
+  Product,
+} from '@/types/pos';
+
+export const STORE_NAME =
+  process.env.NEXT_PUBLIC_STORE_NAME || '暖日咖啡烘焙所 WarmRoast';
+
+export const DEFAULT_PATTERNS = {
+  staff: '0-1-2-5-8',
+  manager: '0-3-6-7-8',
+} as const;
+
+const DRINK_MODIFIERS: ModifierGroup[] = [
+  {
+    id: 'sweetness',
+    name: '甜度選擇',
+    required: true,
+    multiSelect: false,
+    options: [
+      { id: 'sw-regular', name: '正常糖', priceDelta: 0 },
+      { id: 'sw-half', name: '半糖', priceDelta: 0 },
+      { id: 'sw-less', name: '微糖', priceDelta: 0 },
+      { id: 'sw-zero', name: '無糖', priceDelta: 0 },
+    ],
+  },
+  {
+    id: 'ice',
+    name: '冰塊溫度',
+    required: true,
+    multiSelect: false,
+    options: [
+      { id: 'ice-regular', name: '正常冰', priceDelta: 0 },
+      { id: 'ice-less', name: '少冰', priceDelta: 0 },
+      { id: 'ice-none', name: '去冰', priceDelta: 0 },
+      { id: 'ice-hot', name: '熱飲', priceDelta: 0 },
+    ],
+  },
+  {
+    id: 'addons-drink',
+    name: '加購配料',
+    required: false,
+    multiSelect: true,
+    options: [
+      { id: 'ad-oatmilk', name: '更換燕麥奶', priceDelta: 20 },
+      { id: 'ad-espresso', name: '雙倍濃縮', priceDelta: 25 },
+      { id: 'ad-boba', name: '手作黑糖珍珠', priceDelta: 10 },
+      { id: 'ad-cream', name: '海鹽奶蓋', priceDelta: 20 },
+    ],
+  },
+];
+
+const FOOD_MODIFIERS: ModifierGroup[] = [
+  {
+    id: 'sauce',
+    name: '醬料與風味',
+    required: false,
+    multiSelect: false,
+    options: [
+      { id: 'sc-standard', name: '經典原味', priceDelta: 0 },
+      { id: 'sc-truffle', name: '黑松露醬', priceDelta: 25 },
+      { id: 'sc-spicy', name: '微辣香料', priceDelta: 0 },
+    ],
+  },
+  {
+    id: 'addons-food',
+    name: '加料升級',
+    required: false,
+    multiSelect: true,
+    options: [
+      { id: 'af-egg', name: '太陽半熟蛋', priceDelta: 20 },
+      { id: 'af-cheese', name: '炙燒切達起司', priceDelta: 25 },
+      { id: 'af-salad', name: '加量季節鮮蔬', priceDelta: 30 },
+    ],
+  },
+];
+
+const DESSERT_MODIFIERS: ModifierGroup[] = [
+  {
+    id: 'warmth',
+    name: '加熱與擺盤',
+    required: true,
+    multiSelect: false,
+    options: [
+      { id: 'wm-heat', name: '微烤回溫', priceDelta: 0 },
+      { id: 'wm-cold', name: '冷藏切片', priceDelta: 0 },
+    ],
+  },
+  {
+    id: 'addons-dessert',
+    name: '甜點加購',
+    required: false,
+    multiSelect: true,
+    options: [
+      { id: 'ad-icecream', name: '香草冰淇淋球', priceDelta: 35 },
+      { id: 'ad-whip', name: '北海道鮮奶油', priceDelta: 20 },
+    ],
+  },
+];
+
+export const INITIAL_CATEGORIES: Category[] = [
+  { id: 'cat-coffee', name: '精品咖啡', sortOrder: 1 },
+  { id: 'cat-tea', name: '茶飲特調', sortOrder: 2 },
+  { id: 'cat-main', name: '手作主餐', sortOrder: 3 },
+  { id: 'cat-dessert', name: '烘焙甜點', sortOrder: 4 },
+  { id: 'cat-addon', name: '單點加購', sortOrder: 5 },
+];
+
+export const INITIAL_EMPLOYEES: Employee[] = [
+  {
+    id: 'emp-staff-01',
+    name: '林小晴',
+    title: '正職咖啡師',
+    role: 'staff',
+    patternHash: hashPattern(DEFAULT_PATTERNS.staff),
+    active: true,
+  },
+  {
+    id: 'emp-manager-01',
+    name: '陳柏宇',
+    title: '門市店長',
+    role: 'manager',
+    patternHash: hashPattern(DEFAULT_PATTERNS.manager),
+    active: true,
+  },
+];
+
+export const INITIAL_PRODUCTS: Product[] = [
+  {
+    id: 'prd-01',
+    categoryId: 'cat-coffee',
+    name: '暖日莊園拿鐵',
+    description: '中深焙堅果可可尾韻搭配鮮乳',
+    price: 140,
+    stock: 42,
+    safetyStock: 10,
+    modifiers: DRINK_MODIFIERS,
+    available: true,
+  },
+  {
+    id: 'prd-02',
+    categoryId: 'cat-coffee',
+    name: '衣索比亞手沖冰美式',
+    description: '柑橘與茉莉花香，清爽明亮',
+    price: 120,
+    stock: 28,
+    safetyStock: 8,
+    modifiers: DRINK_MODIFIERS,
+    available: true,
+  },
+  {
+    id: 'prd-03',
+    categoryId: 'cat-coffee',
+    name: '西西里青檸氣泡咖啡',
+    description: '現榨屏東檸檬汁佐雙份濃縮',
+    price: 155,
+    stock: 6,
+    safetyStock: 8,
+    modifiers: DRINK_MODIFIERS,
+    available: true,
+  },
+  {
+    id: 'prd-04',
+    categoryId: 'cat-tea',
+    name: '宇治抹茶鮮奶歐蕾',
+    description: '日本小山園抹茶現刷搭配生乳',
+    price: 150,
+    stock: 24,
+    safetyStock: 8,
+    modifiers: DRINK_MODIFIERS,
+    available: true,
+  },
+  {
+    id: 'prd-05',
+    categoryId: 'cat-tea',
+    name: '蜜香紅烏龍鮮奶茶',
+    description: '鹿野高台紅烏龍，琥珀茶韻回甘',
+    price: 135,
+    stock: 30,
+    safetyStock: 8,
+    modifiers: DRINK_MODIFIERS,
+    available: true,
+  },
+  {
+    id: 'prd-06',
+    categoryId: 'cat-tea',
+    name: '白桃烏龍氣泡飲',
+    description: '果香清甜無咖啡因選項',
+    price: 130,
+    stock: 0,
+    safetyStock: 6,
+    modifiers: DRINK_MODIFIERS,
+    available: true,
+  },
+  {
+    id: 'prd-07',
+    categoryId: 'cat-main',
+    name: '黑松露野菇歐姆蛋吐司',
+    description: '厚切生吐司佐滑嫩炒蛋與野菇',
+    price: 220,
+    stock: 16,
+    safetyStock: 5,
+    modifiers: FOOD_MODIFIERS,
+    available: true,
+  },
+  {
+    id: 'prd-08',
+    categoryId: 'cat-main',
+    name: '低溫舒肥雞胸酪梨碗',
+    description: '藜麥溫沙拉搭配烘烤堅果與油醋',
+    price: 260,
+    stock: 14,
+    safetyStock: 5,
+    modifiers: FOOD_MODIFIERS,
+    available: true,
+  },
+  {
+    id: 'prd-09',
+    categoryId: 'cat-main',
+    name: '明太子煙燻鮭魚可頌堡',
+    description: '法式發酵奶油可頌夾生菜與鮭魚',
+    price: 240,
+    stock: 4,
+    safetyStock: 6,
+    modifiers: FOOD_MODIFIERS,
+    available: true,
+  },
+  {
+    id: 'prd-10',
+    categoryId: 'cat-dessert',
+    name: '焦糖海鹽巴斯克乳酪',
+    description: '半熟流心口感，微苦焦糖香氣',
+    price: 165,
+    stock: 12,
+    safetyStock: 4,
+    modifiers: DESSERT_MODIFIERS,
+    available: true,
+  },
+  {
+    id: 'prd-11',
+    categoryId: 'cat-dessert',
+    name: '肉桂楓糖可麗露',
+    description: '外殼酥脆焦香，內裡濕潤香草籽',
+    price: 95,
+    stock: 20,
+    safetyStock: 6,
+    modifiers: DESSERT_MODIFIERS,
+    available: true,
+  },
+  {
+    id: 'prd-12',
+    categoryId: 'cat-addon',
+    name: '法式酥烤厚片吐司',
+    description: '附自製草莓果醬與有鹽奶油',
+    price: 75,
+    stock: 25,
+    safetyStock: 5,
+    modifiers: [],
+    available: true,
+  },
+];
+
+export const INITIAL_MEMBERS: Member[] = [
+  {
+    id: 'mem-01',
+    phone: '0912345678',
+    lineUserId: 'U_MOCK_8821A0912',
+    name: '王雅婷',
+    points: 185,
+    totalSpent: 5550,
+    createdAt: Date.now() - 86400000 * 30,
+  },
+  {
+    id: 'mem-02',
+    phone: '0987654321',
+    lineUserId: 'U_MOCK_3910B0987',
+    name: '張家豪',
+    points: 60,
+    totalSpent: 1800,
+    createdAt: Date.now() - 86400000 * 12,
+  },
+];
+
+export function createInitialSeedState(): PosDatabaseState {
+  const now = Date.now();
+  const sampleOrders: Order[] = [
+    {
+      id: 'ord-seed-1',
+      orderNumber: '001',
+      type: 'dine-in',
+      tableNo: 'A2',
+      source: 'pos',
+      items: [
+        {
+          id: 'oi-1',
+          productId: 'prd-01',
+          productName: '暖日莊園拿鐵',
+          unitPrice: 160,
+          quantity: 1,
+          selectedModifiers: [
+            { groupId: 'sweetness', groupName: '甜度選擇', optionId: 'sw-zero', optionName: '無糖', priceDelta: 0 },
+            { groupId: 'ice', groupName: '冰塊溫度', optionId: 'ice-hot', optionName: '熱飲', priceDelta: 0 },
+            { groupId: 'addons-drink', groupName: '加購配料', optionId: 'ad-oatmilk', optionName: '更換燕麥奶', priceDelta: 20 },
+          ],
+          note: '拉花不加肉桂粉',
+          lineTotal: 160,
+        },
+        {
+          id: 'oi-2',
+          productId: 'prd-10',
+          productName: '焦糖海鹽巴斯克乳酪',
+          unitPrice: 165,
+          quantity: 1,
+          selectedModifiers: [
+            { groupId: 'warmth', groupName: '加熱與擺盤', optionId: 'wm-cold', optionName: '冷藏切片', priceDelta: 0 },
+          ],
+          lineTotal: 165,
+        },
+      ],
+      subtotal: 325,
+      discount: 0,
+      pointsUsed: 0,
+      pointsEarned: 10,
+      total: 325,
+      paymentMethod: 'line_pay',
+      status: 'completed',
+      staffId: 'emp-staff-01',
+      staffName: '林小晴',
+      memberId: 'mem-01',
+      memberPhone: '0912345678',
+      memberName: '王雅婷',
+      createdAt: now - 1000 * 60 * 35,
+      updatedAt: now - 1000 * 60 * 28,
+    },
+    {
+      id: 'ord-seed-2',
+      orderNumber: '002',
+      type: 'dine-in',
+      tableNo: 'B1',
+      source: 'pos',
+      items: [
+        {
+          id: 'oi-3',
+          productId: 'prd-07',
+          productName: '黑松露野菇歐姆蛋吐司',
+          unitPrice: 245,
+          quantity: 1,
+          selectedModifiers: [
+            { groupId: 'sauce', groupName: '醬料與風味', optionId: 'sc-truffle', optionName: '黑松露醬', priceDelta: 25 },
+          ],
+          lineTotal: 245,
+        },
+        {
+          id: 'oi-4',
+          productId: 'prd-04',
+          productName: '宇治抹茶鮮奶歐蕾',
+          unitPrice: 150,
+          quantity: 2,
+          selectedModifiers: [
+            { groupId: 'sweetness', groupName: '甜度選擇', optionId: 'sw-less', optionName: '微糖', priceDelta: 0 },
+            { groupId: 'ice', groupName: '冰塊溫度', optionId: 'ice-less', optionName: '少冰', priceDelta: 0 },
+          ],
+          lineTotal: 300,
+        },
+      ],
+      subtotal: 545,
+      discount: 0,
+      pointsUsed: 0,
+      pointsEarned: 18,
+      total: 545,
+      paymentMethod: 'card',
+      status: 'preparing',
+      staffId: 'emp-staff-01',
+      staffName: '林小晴',
+      createdAt: now - 1000 * 60 * 7,
+      updatedAt: now - 1000 * 60 * 5,
+    },
+    {
+      id: 'ord-seed-3',
+      orderNumber: '003',
+      type: 'takeout',
+      tableNo: '外帶 #003',
+      source: 'liff',
+      items: [
+        {
+          id: 'oi-5',
+          productId: 'prd-03',
+          productName: '西西里青檸氣泡咖啡',
+          unitPrice: 155,
+          quantity: 1,
+          selectedModifiers: [
+            { groupId: 'sweetness', groupName: '甜度選擇', optionId: 'sw-less', optionName: '微糖', priceDelta: 0 },
+            { groupId: 'ice', groupName: '冰塊溫度', optionId: 'ice-regular', optionName: '正常冰', priceDelta: 0 },
+          ],
+          note: '酸度正常即可',
+          lineTotal: 155,
+        },
+      ],
+      subtotal: 155,
+      discount: 0,
+      pointsUsed: 0,
+      pointsEarned: 5,
+      total: 155,
+      paymentMethod: 'line_pay',
+      status: 'pending',
+      staffId: 'liff-online',
+      staffName: 'LINE LIFF 線上點餐',
+      memberId: 'mem-02',
+      memberPhone: '0987654321',
+      memberName: '張家豪',
+      createdAt: now - 1000 * 60 * 2,
+      updatedAt: now - 1000 * 60 * 2,
+    },
+  ];
+
+  return {
+    employees: INITIAL_EMPLOYEES,
+    categories: INITIAL_CATEGORIES,
+    products: INITIAL_PRODUCTS,
+    orders: sampleOrders,
+    heldOrders: [],
+    members: INITIAL_MEMBERS,
+    auditLogs: [
+      {
+        id: 'log-seed-1',
+        staffId: 'emp-manager-01',
+        staffName: '陳柏宇',
+        action: 'LOGIN',
+        targetId: 'system',
+        detail: '系統初始化完成，預設班表與安全庫存規則已載入',
+        timestamp: now - 1000 * 60 * 60,
+      },
+    ],
+    linePreviews: [],
+    orderSequence: 4,
+  };
+}
