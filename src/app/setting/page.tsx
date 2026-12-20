@@ -57,7 +57,6 @@ export default function SettingPage() {
     triggerLowStockLine,
   } = usePos();
 
-  const [elevatedManager, setElevatedManager] = useState<Employee | null>(null);
   const [section, setSection] = useState<SettingSection>('menu');
   const [toastMsg, setToastMsg] = useState<string | null>(null);
 
@@ -103,8 +102,7 @@ export default function SettingPage() {
     window.setTimeout(() => setToastMsg(null), 3000);
   };
 
-  const activeManager =
-    currentEmployee?.role === 'manager' ? currentEmployee : elevatedManager;
+  const activeManager = currentEmployee;
 
   const qrBaseUrl = useMemo(() => {
     const liffId = process.env.NEXT_PUBLIC_LIFF_ID;
@@ -174,10 +172,9 @@ export default function SettingPage() {
       <div className="min-h-dvh bg-cream-100">
         <TopNav />
         <AuthModal
-          mode="manager-elevate"
-          title="門市設定中心（需店長權限）"
-          subtitle="請繪製店長圖形鎖（預設 0-3-6-7-8）以解鎖菜單編輯、桌位、會員與系統設定"
-          onSuccess={(mgr) => setElevatedManager(mgr)}
+          mode="lockscreen"
+          title="員工驗證進入設定中心"
+          subtitle="繪製任一員工圖形鎖即可進入設定菜單、桌位、會員點數與系統參數"
         />
       </div>
     );
@@ -247,7 +244,7 @@ export default function SettingPage() {
                 </div>
                 <div className="text-xs text-espresso-500 mt-0.5 flex items-center gap-1">
                   <ShieldCheck className="w-3.5 h-3.5 text-amberwarm-600" />
-                  授權店長：{activeManager.name}
+                  值班人員：{activeManager.name}（全權限）
                 </div>
               </div>
               <Link
@@ -443,32 +440,29 @@ export default function SettingPage() {
                 </div>
               </section>
 
-              {/* QR Codes & Ordering URLs */}
+              {/* LINE Rich Menu LIFF URLs & QR Codes */}
               <section className="rounded-3xl bg-white border border-stone-200/80 p-5 shadow-soft space-y-4">
                 <div>
-                  <h2 className="text-base font-bold text-espresso-900">點餐 QR Code 與顧客點餐網址</h2>
+                  <h2 className="text-base font-bold text-espresso-900">
+                    LINE 圖文選單（Rich Menu）專用連結與 QR Code
+                  </h2>
                   <p className="text-xs text-espresso-500 mt-0.5">
-                    掃碼後自動導入 LINE LIFF 點餐頁並綁定對應桌號
+                    將下方兩個 LIFF 連結設定至 LINE 官方帳號圖文選單，顧客點擊會自動帶入 User ID 並先引導註冊會員
                   </p>
                 </div>
-                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                   <QrCodeCard
-                    title="外帶專屬 QR Code"
-                    subtitle="直接開啟外帶點餐與會員中心"
-                    url={`${qrBaseUrl}?type=takeout`}
+                    title="圖文選單按鈕 1：外帶點餐"
+                    subtitle="自動帶入 LINE User ID → 註冊後直接外帶點餐"
+                    url={`${qrBaseUrl}?tab=order&type=takeout`}
                     size={150}
                   />
-                  {db.tables
-                    .filter((t) => t.active)
-                    .map((tbl) => (
-                      <QrCodeCard
-                        key={tbl.id}
-                        title={`內用 ${tbl.name}`}
-                        subtitle={`${tbl.seats} 人座 · 掃碼帶入桌號`}
-                        url={`${qrBaseUrl}?type=dine-in&table=${encodeURIComponent(tbl.name)}`}
-                        size={150}
-                      />
-                    ))}
+                  <QrCodeCard
+                    title="圖文選單按鈕 2：會員中心"
+                    subtitle="自動帶入 LINE User ID → 查看點數與兌換商品"
+                    url={`${qrBaseUrl}?tab=member`}
+                    size={150}
+                  />
                 </div>
               </section>
             </div>

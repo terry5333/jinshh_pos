@@ -91,6 +91,10 @@ interface PosContextValue {
     memberName?: string;
     lineUserId?: string;
   }) => Promise<Order>;
+  redeemProductWithPoints: (payload: {
+    product: Product;
+    memberId: string;
+  }) => Promise<Order>;
   holdOrder: (payload: {
     label: string;
     type: OrderType;
@@ -116,6 +120,7 @@ interface PosContextValue {
         | 'categoryId'
         | 'description'
         | 'price'
+        | 'redeemPoints'
         | 'stock'
         | 'safetyStock'
         | 'available'
@@ -132,6 +137,7 @@ interface PosContextValue {
       categoryId: string;
       description?: string;
       price: number;
+      redeemPoints?: number;
       stock: number;
       safetyStock: number;
       modifierGroupIds: string[];
@@ -419,7 +425,7 @@ export function PosProvider({ children }: { children: React.ReactNode }) {
     const targetHash = hashPattern(pattern);
     return (
       dbRef.current.employees.find(
-        (emp) => emp.active && emp.role === 'manager' && emp.patternHash === targetHash
+        (emp) => emp.active && emp.patternHash === targetHash
       ) ?? null
     );
   }, []);
@@ -510,10 +516,16 @@ export function PosProvider({ children }: { children: React.ReactNode }) {
         let boundMember: Member | undefined;
         const phone = payload.memberPhone?.trim();
 
+        const itemPointsRedeemed = payload.items.reduce(
+          (sum, i) => sum + (i.redeemWithPoints || 0),
+          0
+        );
+        const totalPointsDeducted = pointsUsed + itemPointsRedeemed;
+
         if (phone) {
           const existing = prev.members.find((m) => m.phone === phone);
           if (existing) {
-            const newPoints = Math.max(0, existing.points - pointsUsed + pointsEarned);
+            const newPoints = Math.max(0, existing.points - totalPointsDeducted + pointsEarned);
             boundMember = {
               ...existing,
               points: newPoints,
@@ -537,13 +549,13 @@ export function PosProvider({ children }: { children: React.ReactNode }) {
           }
 
           const newTxs: PointTransaction[] = [];
-          if (pointsUsed > 0) {
+          if (totalPointsDeducted > 0) {
             newTxs.push({
               id: makeId('ptx'),
               memberId: boundMember.id,
-              delta: -pointsUsed,
+              delta: -totalPointsDeducted,
               balanceAfter: Math.max(0, (updatedMemberPoints ?? 0) - pointsEarned),
-              reason: `門市點數折抵 (#${seqStr})`,
+              reason: `門市點數折抵 / 兌換 (#${seqStr})`,
               orderNumber: seqStr,
               createdAt: now,
             });
@@ -727,16 +739,21 @@ export function PosProvider({ children }: { children: React.ReactNode }) {
         const phone = payload.memberPhone?.trim();
 
         if (phone || payload.lineUserId) {
+          const itemPointsRedeemed = payload.items.reduce(
+            (sum, i) => sum + (i.redeemWithPoints || 0),
+            0
+          );
           const existing = prev.members.find(
             (m) =>
               (phone && m.phone === phone) ||
               (payload.lineUserId && m.lineUserId === payload.lineUserId)
           );
           if (existing) {
+            const nextPoints = Math.max(0, existing.points - itemPointsRedeemed + pointsEarned);
             boundMember = {
               ...existing,
               lineUserId: payload.lineUserId || existing.lineUserId,
-              points: existing.points + pointsEarned,
+              points: nextPoints,
               totalSpent: existing.totalSpent + total,
             };
             nextMembers = prev.members.map((m) => (m.id === existing.id ? boundMember! : m));
@@ -753,19 +770,33 @@ export function PosProvider({ children }: { children: React.ReactNode }) {
             nextMembers = [boundMember, ...prev.members];
           }
 
-          if (boundMember && pointsEarned > 0) {
-            nextPointTxs = [
-              {
+          if (boundMember) {
+            const newTxs: PointTransaction[] = [];
+            if (itemPointsRedeemed > 0) {
+              newTxs.push({
+                id: makeId('ptx'),
+                memberId: boundMember.id,
+                delta: -itemPointsRedeemed,
+                balanceAfter: Math.max(0, boundMember.points - pointsEarned),
+                reason: `LINE 點數兌換商品 (#${seqStr})`,
+                orderNumber: seqStr,
+                createdAt: now,
+              });
+            }
+            if (pointsEarned > 0) {
+              newTxs.push({
                 id: makeId('ptx'),
                 memberId: boundMember.id,
                 delta: pointsEarned,
                 balanceAfter: boundMember.points,
-                reason: `掃碼點餐集點 (#${seqStr})`,
+                reason: `外帶點餐集點 (#${seqStr})`,
                 orderNumber: seqStr,
-                createdAt: now,
-              },
-              ...nextPointTxs,
-            ].slice(0, 500);
+                createdAt: now + 1,
+              });
+            }
+            if (newTxs.length > 0) {
+              nextPointTxs = [...newTxs, ...nextPointTxs].slice(0, 500);
+            }
           }
         }
 
@@ -778,14 +809,14 @@ export function PosProvider({ children }: { children: React.ReactNode }) {
           items: payload.items,
           subtotal,
           discount: 0,
-          pointsUsed: 0,
+          pointsUsed: payload.items.reduce((sum, i) => sum + (i.redeemWithPoints || 0), 0),
           pointsEarned,
           total,
           paymentMethod: 'line_pay',
           status: 'pending',
           paid: settings.checkoutTiming === 'pay_first',
           staffId: 'liff-online',
-          staffName: '掃碼線上點餐',
+          staffName: 'LINE 外帶點餐',
           memberId: boundMember?.id,
           memberPhone: boundMember?.phone || phone,
           memberName: boundMember?.name || payload.memberName || 'LINE 顧客',
@@ -798,6 +829,89 @@ export function PosProvider({ children }: { children: React.ReactNode }) {
           products: nextProducts,
           members: nextMembers,
           pointTransactions: nextPointTxs,
+          orders: [createdOrder, ...prev.orders],
+          orderSequence: prev.orderSequence + 1,
+        };
+      });
+
+      return createdOrder;
+    },
+    [commitState]
+  );
+
+  const redeemProductWithPoints = useCallback(
+    async ({ product, memberId }: { product: Product; memberId: string }): Promise<Order> => {
+      const cost = product.redeemPoints || 0;
+      if (cost <= 0) throw new Error('此商品未開放點數兌換');
+      const now = Date.now();
+      let createdOrder!: Order;
+
+      commitState((prev) => {
+        const member = prev.members.find((m) => m.id === memberId);
+        if (!member) throw new Error('找不到會員資料');
+        if (member.points < cost) throw new Error('會員點數不足');
+
+        const seqStr = String(prev.orderSequence).padStart(3, '0');
+        const nextBalance = member.points - cost;
+
+        const nextMembers = prev.members.map((m) =>
+          m.id === memberId ? { ...m, points: nextBalance } : m
+        );
+        const nextProducts = prev.products.map((p) =>
+          p.id === product.id ? { ...p, stock: Math.max(0, p.stock - 1) } : p
+        );
+
+        const redeemItem: OrderItem = {
+          id: makeId('item'),
+          productId: product.id,
+          productName: `${product.name} (點數兌換)`,
+          unitPrice: 0,
+          quantity: 1,
+          selectedModifiers: [],
+          note: `扣除 ${cost} 點兌換`,
+          redeemWithPoints: cost,
+          lineTotal: 0,
+        };
+
+        createdOrder = {
+          id: makeId('ord-redeem'),
+          orderNumber: seqStr,
+          type: 'takeout',
+          tableNo: `兌換 #${seqStr}`,
+          source: 'liff',
+          items: [redeemItem],
+          subtotal: 0,
+          discount: 0,
+          pointsUsed: cost,
+          pointsEarned: 0,
+          total: 0,
+          paymentMethod: 'line_pay',
+          status: 'pending',
+          paid: true,
+          staffId: 'liff-redeem',
+          staffName: '會員點數兌換',
+          memberId: member.id,
+          memberPhone: member.phone,
+          memberName: member.name,
+          createdAt: now,
+          updatedAt: now,
+        };
+
+        const tx: PointTransaction = {
+          id: makeId('ptx'),
+          memberId: member.id,
+          delta: -cost,
+          balanceAfter: nextBalance,
+          reason: `點數兌換商品：${product.name} (#${seqStr})`,
+          orderNumber: seqStr,
+          createdAt: now,
+        };
+
+        return {
+          ...prev,
+          products: nextProducts,
+          members: nextMembers,
+          pointTransactions: [tx, ...prev.pointTransactions].slice(0, 500),
           orders: [createdOrder, ...prev.orders],
           orderSequence: prev.orderSequence + 1,
         };
@@ -943,6 +1057,7 @@ export function PosProvider({ children }: { children: React.ReactNode }) {
           | 'categoryId'
           | 'description'
           | 'price'
+          | 'redeemPoints'
           | 'stock'
           | 'safetyStock'
           | 'available'
@@ -990,6 +1105,7 @@ export function PosProvider({ children }: { children: React.ReactNode }) {
         categoryId: string;
         description?: string;
         price: number;
+        redeemPoints?: number;
         stock: number;
         safetyStock: number;
         modifierGroupIds: string[];
@@ -1008,6 +1124,7 @@ export function PosProvider({ children }: { children: React.ReactNode }) {
         categoryId: input.categoryId,
         description: input.description?.trim() || undefined,
         price: Math.max(0, input.price),
+        redeemPoints: input.redeemPoints && input.redeemPoints > 0 ? input.redeemPoints : undefined,
         stock: Math.max(0, input.stock),
         safetyStock: Math.max(0, input.safetyStock),
         modifierGroupIds: input.modifierGroupIds,
@@ -1490,6 +1607,7 @@ export function PosProvider({ children }: { children: React.ReactNode }) {
     lockSystem,
     checkoutOrder,
     submitLiffOrder,
+    redeemProductWithPoints,
     holdOrder,
     deleteHeldOrder,
     updateOrderStatus,

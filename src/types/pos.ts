@@ -35,6 +35,7 @@ export interface Product {
   name: string;
   description?: string;
   price: number;
+  redeemPoints?: number;
   stock: number;
   safetyStock: number;
   modifiers: ModifierGroup[];
@@ -58,6 +59,7 @@ export interface OrderItem {
   quantity: number;
   selectedModifiers: SelectedModifier[];
   note?: string;
+  redeemWithPoints?: number;
   lineTotal: number;
 }
 

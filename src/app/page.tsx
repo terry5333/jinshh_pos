@@ -8,19 +8,17 @@ import {
   ReceiptText,
   AlertCircle,
   CheckCircle2,
-  QrCode,
   UtensilsCrossed,
   ShoppingBag,
   Settings,
-  X,
   Clock,
   Flame,
   Printer,
   Banknote,
+  Utensils,
 } from 'lucide-react';
 import { usePos, calculateOrderTotals } from '@/lib/store';
 import { TopNav } from '@/components/common/TopNav';
-import { QrCodeCard } from '@/components/common/QrCodeCard';
 import { AuthModal } from '@/components/auth/AuthModal';
 import { ModifierModal } from '@/components/pos/ModifierModal';
 import { CartPanel } from '@/components/pos/CartPanel';
@@ -65,7 +63,6 @@ export default function PosPage() {
   const [activeCategoryId, setActiveCategoryId] = useState<string>('all');
   const [searchQuery, setSearchQuery] = useState('');
   const [showShiftModal, setShowShiftModal] = useState(false);
-  const [qrModalOpen, setQrModalOpen] = useState(false);
 
   // Table / Takeout Top Bar State
   const activeTables = useMemo(
@@ -92,6 +89,7 @@ export default function PosPage() {
   const [completedReceipt, setCompletedReceipt] = useState<{
     order: Order;
     linePreview: LineMessagePreview | null;
+    defaultTab?: 'receipt' | 'kitchen' | 'line';
   } | null>(null);
   const [toastMsg, setToastMsg] = useState<string | null>(null);
 
@@ -165,13 +163,6 @@ export default function PosPage() {
       ),
     [cartItems, db.settings.pointsEarnPerAmount, db.settings.pointsRedeemValue, discountConfig, pointsToRedeem]
   );
-
-  const qrBaseUrl = useMemo(() => {
-    const liffId = process.env.NEXT_PUBLIC_LIFF_ID;
-    if (liffId) return `https://liff.line.me/${liffId}`;
-    if (typeof window !== 'undefined') return `${window.location.origin}/liff`;
-    return 'https://jinshh-pos.vercel.app/liff';
-  }, []);
 
   const resetCart = () => {
     setCartItems([]);
@@ -257,6 +248,7 @@ export default function PosPage() {
     setCompletedReceipt({
       order: result.order,
       linePreview: result.linePreview,
+      defaultTab: 'kitchen',
     });
 
     if (result.lowStockTriggered.length > 0) {
@@ -276,10 +268,7 @@ export default function PosPage() {
 
   return (
     <div className="min-h-dvh flex flex-col bg-cream-100">
-      <TopNav
-        onOpenShiftSwitch={() => setShowShiftModal(true)}
-        onOpenQrModal={() => setQrModalOpen(true)}
-      />
+      <TopNav onOpenShiftSwitch={() => setShowShiftModal(true)} />
 
       {!currentEmployee && <AuthModal mode="lockscreen" />}
 
@@ -396,15 +385,6 @@ export default function PosPage() {
               >
                 {db.orders.length}
               </span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setQrModalOpen(true)}
-              className="min-h-[44px] px-3.5 rounded-2xl bg-[#06C755]/12 border border-[#06C755]/30 text-[#059643] text-xs sm:text-sm font-bold hover:bg-[#06C755]/20 flex items-center gap-1.5 cursor-pointer"
-            >
-              <QrCode className="w-4 h-4" />
-              <span className="hidden sm:inline">桌邊掃碼</span>
             </button>
 
             <Link
@@ -757,7 +737,27 @@ export default function PosPage() {
                   )}
                   <button
                     type="button"
-                    onClick={() => setCompletedReceipt({ order: ord, linePreview: null })}
+                    onClick={() =>
+                      setCompletedReceipt({
+                        order: ord,
+                        linePreview: null,
+                        defaultTab: 'kitchen',
+                      })
+                    }
+                    className="min-h-[42px] px-3.5 rounded-2xl bg-amberwarm-100 text-amberwarm-700 text-xs font-bold hover:bg-amberwarm-200/70 flex items-center gap-1 cursor-pointer"
+                  >
+                    <Utensils className="w-3.5 h-3.5" />
+                    廚房單
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setCompletedReceipt({
+                        order: ord,
+                        linePreview: null,
+                        defaultTab: 'receipt',
+                      })
+                    }
                     className="min-h-[42px] px-3.5 rounded-2xl bg-cream-100 text-espresso-800 text-xs font-bold hover:bg-cream-200 flex items-center gap-1 cursor-pointer"
                   >
                     <Printer className="w-3.5 h-3.5" />
@@ -768,57 +768,6 @@ export default function PosPage() {
             ))}
           </div>
         </main>
-      )}
-
-      {/* QR Code Ordering Modal (Table-by-Table + Takeout) */}
-      {qrModalOpen && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-espresso-900/45 backdrop-blur-sm"
-          role="dialog"
-          aria-modal="true"
-          aria-label="掃碼點餐 QR Code 總覽"
-          onClick={(e) => {
-            if (e.target === e.currentTarget) setQrModalOpen(false);
-          }}
-        >
-          <div className="w-full max-w-4xl max-h-[90dvh] rounded-4xl bg-cream-100 border border-stone-200 shadow-glass flex flex-col overflow-hidden">
-            <div className="px-6 py-4 bg-white border-b border-stone-200 flex items-center justify-between">
-              <div>
-                <h2 className="text-lg font-bold text-espresso-900">
-                  桌邊掃碼點餐 & 外帶 QR Code（LINE LIFF）
-                </h2>
-                <p className="text-xs text-espresso-500 mt-0.5">
-                  顧客掃描各桌專屬 QR Code 後會自動帶入桌號，送出訂單立即進入 POS 與廚房 KDS
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={() => setQrModalOpen(false)}
-                aria-label="關閉 QR Code 視窗"
-                className="w-10 h-10 rounded-full bg-cream-100 flex items-center justify-center cursor-pointer"
-              >
-                <X className="w-5 h-5" />
-              </button>
-            </div>
-            <div className="flex-1 overflow-y-auto p-5 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-              <QrCodeCard
-                title="外帶自取專屬 QR"
-                subtitle="掃碼直接進入外帶點餐與會員中心"
-                url={`${qrBaseUrl}?type=takeout`}
-                size={150}
-              />
-              {activeTables.map((tbl) => (
-                <QrCodeCard
-                  key={tbl.id}
-                  title={`內用 ${tbl.name} 掃碼點餐`}
-                  subtitle={`${tbl.seats} 人座 · 自動帶入桌號`}
-                  url={`${qrBaseUrl}?type=dine-in&table=${encodeURIComponent(tbl.name)}`}
-                  size={150}
-                />
-              ))}
-            </div>
-          </div>
-        </div>
       )}
 
       {/* POS Modals */}
@@ -851,6 +800,7 @@ export default function PosPage() {
       <ReceiptModal
         order={completedReceipt?.order ?? null}
         linePreview={completedReceipt?.linePreview ?? null}
+        defaultTab={completedReceipt?.defaultTab ?? 'kitchen'}
         onClose={() => setCompletedReceipt(null)}
       />
     </div>

@@ -1,24 +1,22 @@
 'use client';
 
 import React, { useEffect, useMemo, useState } from 'react';
-import Link from 'next/link';
 import Script from 'next/script';
 import {
   Smartphone,
   ShoppingBag,
   CheckCircle2,
-  ArrowLeft,
   Plus,
   Minus,
-  UtensilsCrossed,
   Gift,
   Award,
   Clock,
-  UserCheck,
+  UserPlus,
+  Sparkles,
 } from 'lucide-react';
 import { usePos } from '@/lib/store';
 import { ModifierModal } from '@/components/pos/ModifierModal';
-import type { Order, OrderItem, OrderType, Product } from '@/types/pos';
+import type { Order, OrderItem, Product } from '@/types/pos';
 
 interface LiffWindow extends Window {
   liff?: {
@@ -26,43 +24,53 @@ interface LiffWindow extends Window {
     isLoggedIn: () => boolean;
     login: () => void;
     getProfile: () => Promise<{ userId: string; displayName: string }>;
+    isInClient: () => boolean;
   };
 }
 
 export default function LiffOrderingPage() {
-  const { db, hydrated, submitLiffOrder, lookupMemberByPhone, upsertMember } = usePos();
+  const {
+    db,
+    hydrated,
+    submitLiffOrder,
+    redeemProductWithPoints,
+    upsertMember,
+  } = usePos();
+
   const [pageTab, setPageTab] = useState<'order' | 'member'>('order');
   const [activeCat, setActiveCat] = useState('all');
-  const [orderType, setOrderType] = useState<OrderType>('takeout');
-  const [tableNo, setTableNo] = useState('1桌');
-  const [customerName, setCustomerName] = useState('LINE 顧客');
-  const [customerPhone, setCustomerPhone] = useState('0912345678');
-  const [lineUserId, setLineUserId] = useState<string | undefined>(undefined);
-  const [liffStatus, setLiffStatus] = useState<'idle' | 'ready' | 'logged_in' | 'mock'>(
-    process.env.NEXT_PUBLIC_LIFF_ID ? 'idle' : 'mock'
+  const [lineUserId, setLineUserId] = useState<string>('');
+  const [displayName, setDisplayName] = useState<string>('');
+  const [liffStatus, setLiffStatus] = useState<'loading' | 'ready' | 'logged_in' | 'browser_demo'>(
+    process.env.NEXT_PUBLIC_LIFF_ID ? 'loading' : 'browser_demo'
   );
+
+  // Registration form for new LINE users
+  const [regName, setRegName] = useState('');
+  const [regPhone, setRegPhone] = useState('');
+  const [regError, setRegError] = useState<string | null>(null);
+
+  // Takeout ordering state
   const [cart, setCart] = useState<OrderItem[]>([]);
   const [modProduct, setModProduct] = useState<Product | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [submittedOrder, setSubmittedOrder] = useState<Order | null>(null);
-  const [bindMessage, setBindMessage] = useState<string | null>(null);
+  const [redeemOrder, setRedeemOrder] = useState<Order | null>(null);
+  const [redeemError, setRedeemError] = useState<string | null>(null);
 
-  // Detect QR URL params (?type=dine-in&table=1桌 or ?tab=member)
+  // Detect Rich Menu target (?tab=order or ?tab=member) & optional ?lineUserId= for testing
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
-    const qType = params.get('type');
-    const qTable = params.get('table');
     const qTab = params.get('tab');
-    if (qTable) {
-      setOrderType('dine-in');
-      setTableNo(qTable);
-    } else if (qType === 'dine-in') {
-      setOrderType('dine-in');
-    } else if (qType === 'takeout') {
-      setOrderType('takeout');
-    }
+    const qUid = params.get('lineUserId');
     if (qTab === 'member') {
       setPageTab('member');
+    } else if (qTab === 'order' || params.get('type') === 'takeout') {
+      setPageTab('order');
+    }
+    if (qUid) {
+      setLineUserId(qUid);
+      setLiffStatus('logged_in');
     }
   }, []);
 
@@ -74,14 +82,18 @@ export default function LiffOrderingPage() {
       await liff.init({ liffId });
       if (liff.isLoggedIn()) {
         const profile = await liff.getProfile();
-        setCustomerName(profile.displayName || 'LINE 會員');
         setLineUserId(profile.userId);
+        setDisplayName(profile.displayName || 'LINE 會員');
+        setRegName((prev) => prev || profile.displayName || '');
         setLiffStatus('logged_in');
+      } else if (liff.isInClient()) {
+        // Inside LINE app: trigger login so userId is captured automatically
+        liff.login();
       } else {
         setLiffStatus('ready');
       }
     } catch {
-      setLiffStatus('ready');
+      setLiffStatus('browser_demo');
     }
   };
 
@@ -91,27 +103,33 @@ export default function LiffOrderingPage() {
     }
   }, []);
 
-  const activeMember = useMemo(() => {
-    if (lineUserId) {
-      const byUid = db.members.find((m) => m.lineUserId === lineUserId);
-      if (byUid) return byUid;
-    }
-    return lookupMemberByPhone(customerPhone);
-  }, [customerPhone, db.members, lineUserId, lookupMemberByPhone]);
+  // Match registered member by LINE userId (or demo fallback phone/localStorage)
+  const registeredMember = useMemo(() => {
+    if (!lineUserId) return undefined;
+    return db.members.find((m) => m.lineUserId === lineUserId);
+  }, [db.members, lineUserId]);
 
   const memberPointHistory = useMemo(() => {
-    if (!activeMember) return [];
-    return db.pointTransactions.filter((t) => t.memberId === activeMember.id);
-  }, [activeMember, db.pointTransactions]);
+    if (!registeredMember) return [];
+    return db.pointTransactions.filter((t) => t.memberId === registeredMember.id);
+  }, [db.pointTransactions, registeredMember]);
 
   const memberOrderHistory = useMemo(() => {
-    if (!activeMember) return [];
+    if (!registeredMember) return [];
     return db.orders.filter(
       (o) =>
         o.status !== 'voided' &&
-        (o.memberId === activeMember.id || o.memberPhone === activeMember.phone)
+        (o.memberId === registeredMember.id || o.memberPhone === registeredMember.phone)
     );
-  }, [activeMember, db.orders]);
+  }, [db.orders, registeredMember]);
+
+  const redeemableProducts = useMemo(
+    () =>
+      db.products.filter(
+        (p) => p.available && p.stock > 0 && typeof p.redeemPoints === 'number' && p.redeemPoints > 0
+      ),
+    [db.products]
+  );
 
   const categories = useMemo(
     () => [...db.categories].sort((a, b) => a.sortOrder - b.sortOrder),
@@ -129,17 +147,34 @@ export default function LiffOrderingPage() {
   const totalAmount = cart.reduce((s, i) => s + i.lineTotal, 0);
   const totalQty = cart.reduce((s, i) => s + i.quantity, 0);
 
-  const handleSubmit = async () => {
-    if (cart.length === 0 || submitting) return;
+  const handleRegisterMember = (e: React.FormEvent) => {
+    e.preventDefault();
+    const cleanedPhone = regPhone.trim();
+    if (!cleanedPhone || cleanedPhone.length < 8) {
+      setRegError('請輸入正確的手機號碼（至少 8 碼）');
+      return;
+    }
+    const effectiveUid = lineUserId || `U_WEB_${cleanedPhone}`;
+    if (!lineUserId) setLineUserId(effectiveUid);
+    upsertMember({
+      phone: cleanedPhone,
+      name: regName.trim() || displayName || `會員 ${cleanedPhone.slice(-4)}`,
+      lineUserId: effectiveUid,
+    });
+    setRegError(null);
+  };
+
+  const handleSubmitTakeout = async () => {
+    if (cart.length === 0 || submitting || !registeredMember) return;
     setSubmitting(true);
     try {
       const created = await submitLiffOrder({
-        type: orderType,
-        tableNo,
+        type: 'takeout',
+        tableNo: '外帶自取',
         items: cart,
-        memberName: customerName,
-        memberPhone: customerPhone,
-        lineUserId,
+        memberName: registeredMember.name,
+        memberPhone: registeredMember.phone,
+        lineUserId: registeredMember.lineUserId || lineUserId,
       });
       setCart([]);
       setSubmittedOrder(created);
@@ -148,22 +183,24 @@ export default function LiffOrderingPage() {
     }
   };
 
-  const handleBindMember = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!customerPhone.trim()) return;
-    const saved = upsertMember({
-      phone: customerPhone,
-      name: customerName,
-      lineUserId,
-    });
-    setBindMessage(`已完成會員綁定：${saved.name}（目前點數 ${saved.points} 點）`);
-    window.setTimeout(() => setBindMessage(null), 3000);
+  const handleRedeemProduct = async (product: Product) => {
+    if (!registeredMember) return;
+    setRedeemError(null);
+    try {
+      const created = await redeemProductWithPoints({
+        product,
+        memberId: registeredMember.id,
+      });
+      setRedeemOrder(created);
+    } catch (err) {
+      setRedeemError(err instanceof Error ? err.message : '點數兌換失敗');
+    }
   };
 
   if (!hydrated) {
     return (
       <div className="min-h-dvh flex items-center justify-center bg-cream-100 text-espresso-500 text-sm">
-        點餐頁面載入中...
+        載入 LINE 服務中...
       </div>
     );
   }
@@ -178,7 +215,7 @@ export default function LiffOrderingPage() {
         />
       )}
 
-      {/* Mobile-first LIFF Header */}
+      {/* Header */}
       <header className="sticky top-0 z-30 glass-panel border-b border-stone-200/70 px-4 py-3">
         <div className="max-w-lg mx-auto flex items-center justify-between gap-3">
           <div className="flex items-center gap-2.5">
@@ -188,166 +225,177 @@ export default function LiffOrderingPage() {
             <div>
               <div className="text-sm font-bold text-espresso-900">{db.settings.storeName}</div>
               <div className="text-[11px] text-espresso-500">
-                掃碼點餐 & 會員中心（
-                {liffStatus === 'logged_in'
-                  ? 'LINE 已登入'
-                  : process.env.NEXT_PUBLIC_LIFF_ID
-                  ? 'Live'
-                  : 'Mock'}
-                ）
+                {registeredMember
+                  ? `${registeredMember.name} · ${registeredMember.points} 點`
+                  : 'LINE 會員外帶與點數中心'}
               </div>
             </div>
           </div>
 
-          <div className="flex items-center gap-2">
-            {liffStatus === 'ready' && (
-              <button
-                type="button"
-                onClick={() => (window as LiffWindow).liff?.login()}
-                className="px-3 min-h-[36px] rounded-xl bg-[#06C755] text-white text-xs font-bold cursor-pointer"
-              >
-                LINE 登入
-              </button>
-            )}
-            <Link
-              href="/"
-              className="inline-flex items-center gap-1 px-3 min-h-[36px] rounded-xl bg-white border border-stone-200 text-xs font-bold text-espresso-700 hover:bg-cream-200"
+          {liffStatus === 'ready' && !lineUserId && (
+            <button
+              type="button"
+              onClick={() => (window as LiffWindow).liff?.login()}
+              className="px-3.5 min-h-[36px] rounded-xl bg-[#06C755] text-white text-xs font-bold cursor-pointer"
             >
-              <ArrowLeft className="w-3.5 h-3.5" />
-              POS
-            </Link>
-          </div>
+              LINE 授權登入
+            </button>
+          )}
         </div>
 
-        {/* Sub-tab Switcher: 線上點餐 / 會員點數中心 */}
-        <div className="max-w-lg mx-auto mt-2.5 grid grid-cols-2 gap-1.5 bg-cream-200/70 p-1 rounded-2xl">
-          <button
-            type="button"
-            onClick={() => setPageTab('order')}
-            className={`min-h-[38px] rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer ${
-              pageTab === 'order' ? 'bg-white text-espresso-900 shadow-xs' : 'text-espresso-600'
-            }`}
-          >
-            <UtensilsCrossed className="w-3.5 h-3.5" />
-            <span>掃碼線上點餐</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => setPageTab('member')}
-            className={`min-h-[38px] rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer ${
-              pageTab === 'member' ? 'bg-white text-espresso-900 shadow-xs' : 'text-espresso-600'
-            }`}
-          >
-            <Gift className="w-3.5 h-3.5 text-amberwarm-600" />
-            <span>
-              會員中心{activeMember ? ` (${activeMember.points}點)` : ''}
-            </span>
-          </button>
-        </div>
+        {/* Rich Menu Sub-tabs (visible once member is registered) */}
+        {registeredMember && (
+          <div className="max-w-lg mx-auto mt-2.5 grid grid-cols-2 gap-1.5 bg-cream-200/70 p-1 rounded-2xl">
+            <button
+              type="button"
+              onClick={() => setPageTab('order')}
+              className={`min-h-[40px] rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer ${
+                pageTab === 'order' ? 'bg-white text-espresso-900 shadow-xs' : 'text-espresso-600'
+              }`}
+            >
+              <ShoppingBag className="w-4 h-4" />
+              <span>外帶點餐</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setPageTab('member')}
+              className={`min-h-[40px] rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer ${
+                pageTab === 'member' ? 'bg-white text-espresso-900 shadow-xs' : 'text-espresso-600'
+              }`}
+            >
+              <Gift className="w-4 h-4 text-amberwarm-600" />
+              <span>會員中心 ({registeredMember.points}點)</span>
+            </button>
+          </div>
+        )}
       </header>
 
       <main className="max-w-lg mx-auto p-4 space-y-4">
-        {pageTab === 'order' ? (
-          <>
-            {/* Welcome Note */}
-            <div className="rounded-2xl bg-amberwarm-50 border border-amberwarm-200 px-4 py-2.5 text-xs text-amberwarm-700 font-medium">
-              {db.settings.qrWelcomeNote}
+        {/* STEP 1: MEMBER REGISTRATION GATE (Auto-captures LINE userId) */}
+        {!registeredMember ? (
+          <section className="rounded-4xl bg-white border border-stone-200/80 p-6 shadow-glass space-y-5 mt-2">
+            <div className="flex flex-col items-center text-center">
+              <div className="w-14 h-14 rounded-3xl bg-[#06C755]/15 text-[#059643] flex items-center justify-center mb-3">
+                <UserPlus className="w-7 h-7" />
+              </div>
+              <h1 className="text-xl font-bold text-espresso-900">
+                歡迎加入 {db.settings.storeName} 會員
+              </h1>
+              <p className="text-xs text-espresso-500 mt-1 leading-relaxed">
+                完成一次會員註冊後，即可立即使用「外帶點餐」與「會員點數兌換商品」服務
+              </p>
             </div>
 
+            {lineUserId ? (
+              <div className="rounded-2xl bg-emerald-50 border border-emerald-200 px-3.5 py-2.5 text-xs text-emerald-800">
+                <div className="font-bold">已自動帶入您的 LINE User ID</div>
+                <div className="font-mono text-[11px] truncate mt-0.5">{lineUserId}</div>
+              </div>
+            ) : (
+              liffStatus === 'ready' && (
+                <button
+                  type="button"
+                  onClick={() => (window as LiffWindow).liff?.login()}
+                  className="w-full min-h-[44px] rounded-2xl bg-[#06C755] text-white text-sm font-bold cursor-pointer"
+                >
+                  使用 LINE 帳號自動帶入資料
+                </button>
+              )
+            )}
+
+            <form onSubmit={handleRegisterMember} className="space-y-3">
+              <div>
+                <label className="block text-xs font-bold text-espresso-700 mb-1">
+                  會員稱呼 / LINE 暱稱
+                </label>
+                <input
+                  type="text"
+                  required
+                  value={regName}
+                  onChange={(e) => setRegName(e.target.value)}
+                  placeholder="請輸入您的稱呼"
+                  className="w-full min-h-[46px] px-4 rounded-2xl bg-cream-50 border border-stone-200 text-sm"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-bold text-espresso-700 mb-1">
+                  手機號碼（集點與取餐核對用）
+                </label>
+                <input
+                  type="tel"
+                  required
+                  value={regPhone}
+                  onChange={(e) => setRegPhone(e.target.value)}
+                  placeholder="例如：0912345678"
+                  className="w-full min-h-[46px] px-4 rounded-2xl bg-cream-50 border border-stone-200 text-sm tabular-nums"
+                />
+              </div>
+
+              {regError && (
+                <div className="text-xs font-semibold text-red-600">{regError}</div>
+              )}
+
+              <button
+                type="submit"
+                className="w-full min-h-[50px] rounded-2xl bg-espresso-900 text-white text-sm font-bold hover:bg-espresso-700 cursor-pointer shadow-sm"
+              >
+                完成會員註冊，開始{pageTab === 'member' ? '查看會員中心' : '外帶點餐'}
+              </button>
+            </form>
+
+            {/* Quick Test Profile Helper in Browser Outside LINE */}
+            {!lineUserId && (
+              <div className="pt-3 border-t border-stone-200/70 space-y-2">
+                <div className="text-[11px] text-espresso-400 text-center">
+                  若於電腦瀏覽器測試，可點選測試已註冊會員：
+                </div>
+                <div className="flex flex-wrap gap-2 justify-center">
+                  {db.members.slice(0, 2).map((m) => (
+                    <button
+                      key={m.id}
+                      type="button"
+                      onClick={() => {
+                        if (m.lineUserId) setLineUserId(m.lineUserId);
+                      }}
+                      className="px-3 py-1.5 rounded-xl bg-cream-100 text-xs font-bold text-espresso-700 hover:bg-cream-200 cursor-pointer"
+                    >
+                      測試登入：{m.name} ({m.points}點)
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+          </section>
+        ) : pageTab === 'order' ? (
+          /* STEP 2A: TAKEOUT ORDERING */
+          <>
             {submittedOrder && (
               <div className="rounded-3xl bg-emerald-50 border border-emerald-200 p-5 space-y-2 shadow-soft">
                 <div className="flex items-center gap-2 text-emerald-800 font-bold text-base">
                   <CheckCircle2 className="w-5 h-5" />
-                  <span>已送出點餐 #{submittedOrder.orderNumber}！</span>
+                  <span>外帶點餐成功！取餐單號 #{submittedOrder.orderNumber}</span>
                 </div>
                 <p className="text-xs text-emerald-700 leading-relaxed">
-                  {submittedOrder.type === 'dine-in'
-                    ? `桌號 ${submittedOrder.tableNo}`
-                    : submittedOrder.tableNo}{' '}
-                  訂單已即時進入櫃台 POS 與廚房 KDS 佇列
+                  已送至門市 POS 並準備出廚房單（預估約 {db.settings.takeoutPrepMinutes} 分鐘）
                   {submittedOrder.pointsEarned > 0 &&
-                    `，本次獲得 ${submittedOrder.pointsEarned} 點會員點數`}
+                    `，本次獲得 ${submittedOrder.pointsEarned} 點`}
                   。
                 </p>
               </div>
             )}
 
-            {/* Order Type & Table / Member Phone */}
-            <section className="rounded-3xl bg-white border border-stone-200/80 p-4 shadow-soft space-y-3">
-              <div className="flex p-1 rounded-2xl bg-cream-100">
-                <button
-                  type="button"
-                  onClick={() => setOrderType('dine-in')}
-                  className={`flex-1 min-h-[42px] rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer ${
-                    orderType === 'dine-in'
-                      ? 'bg-white text-espresso-900 shadow-xs'
-                      : 'text-espresso-500'
-                  }`}
-                >
-                  <UtensilsCrossed className="w-4 h-4" />
-                  內用掃碼
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setOrderType('takeout')}
-                  className={`flex-1 min-h-[42px] rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer ${
-                    orderType === 'takeout'
-                      ? 'bg-white text-espresso-900 shadow-xs'
-                      : 'text-espresso-500'
-                  }`}
-                >
-                  <ShoppingBag className="w-4 h-4" />
-                  外帶自取
-                </button>
-              </div>
-
-              <div className="grid grid-cols-2 gap-2">
-                {orderType === 'dine-in' ? (
-                  <select
-                    value={tableNo}
-                    onChange={(e) => setTableNo(e.target.value)}
-                    aria-label="選擇內用桌號"
-                    className="min-h-[42px] px-3 rounded-2xl bg-cream-50 border border-stone-200 text-xs font-bold"
-                  >
-                    {db.tables
-                      .filter((t) => t.active)
-                      .map((t) => (
-                        <option key={t.id} value={t.name}>
-                          內用 {t.name}
-                        </option>
-                      ))}
-                  </select>
-                ) : (
-                  <input
-                    type="text"
-                    value={customerName}
-                    onChange={(e) => setCustomerName(e.target.value)}
-                    placeholder="取餐稱呼"
-                    aria-label="取餐稱呼"
-                    className="min-h-[42px] px-3 rounded-2xl bg-cream-50 border border-stone-200 text-xs"
-                  />
-                )}
-                <input
-                  type="tel"
-                  value={customerPhone}
-                  onChange={(e) => setCustomerPhone(e.target.value)}
-                  placeholder="會員手機 (自動集點)"
-                  aria-label="會員手機"
-                  className="min-h-[42px] px-3 rounded-2xl bg-cream-50 border border-stone-200 text-xs tabular-nums"
-                />
-              </div>
-
-              {activeMember && (
-                <div className="flex items-center justify-between text-xs px-3 py-2 rounded-2xl bg-cream-50 text-espresso-700">
-                  <span className="font-semibold">
-                    會員：{activeMember.name}
-                  </span>
-                  <span className="font-bold text-amberwarm-700 tabular-nums">
-                    現有 {activeMember.points} 點
-                  </span>
+            <div className="rounded-3xl bg-white border border-stone-200/80 p-4 shadow-soft flex items-center justify-between">
+              <div>
+                <div className="text-xs text-espresso-500">外帶取餐會員</div>
+                <div className="text-sm font-bold text-espresso-900">
+                  {registeredMember.name}（{registeredMember.phone}）
                 </div>
-              )}
-            </section>
+              </div>
+              <span className="px-3 py-1 rounded-full bg-amberwarm-100 text-amberwarm-700 text-xs font-extrabold tabular-nums">
+                可用 {registeredMember.points} 點
+              </span>
+            </div>
 
             {/* Categories */}
             <div className="flex gap-2 overflow-x-auto pb-1">
@@ -391,7 +439,14 @@ export default function LiffOrderingPage() {
                     }`}
                   >
                     <div className="min-w-0">
-                      <div className="text-sm font-bold text-espresso-900">{product.name}</div>
+                      <div className="flex items-center gap-2">
+                        <span className="text-sm font-bold text-espresso-900">{product.name}</span>
+                        {product.redeemPoints && product.redeemPoints > 0 && (
+                          <span className="px-2 py-0.5 rounded-full bg-amberwarm-100 text-amberwarm-700 text-[10px] font-bold tabular-nums">
+                            可 {product.redeemPoints} 點兌換
+                          </span>
+                        )}
+                      </div>
                       {product.description && (
                         <div className="text-xs text-espresso-500 mt-0.5 truncate">
                           {product.description}
@@ -413,10 +468,9 @@ export default function LiffOrderingPage() {
               })}
             </div>
 
-            {/* Selected Cart Summary */}
             {cart.length > 0 && (
               <section className="rounded-3xl bg-white border border-stone-200 p-4 space-y-2.5">
-                <h2 className="text-sm font-bold text-espresso-900">已選餐點明細</h2>
+                <h2 className="text-sm font-bold text-espresso-900">已選外帶餐點</h2>
                 {cart.map((item) => (
                   <div key={item.id} className="flex items-center justify-between gap-2 text-xs">
                     <div className="min-w-0">
@@ -460,93 +514,120 @@ export default function LiffOrderingPage() {
             )}
           </>
         ) : (
-          /* MEMBER CENTER TAB */
+          /* STEP 2B: MEMBER CENTER + POINT PRODUCT REDEMPTION */
           <div className="space-y-4">
-            {/* Digital Membership Card */}
+            {/* Digital Card */}
             <section className="rounded-4xl bg-gradient-to-br from-espresso-900 to-espresso-700 text-cream-50 p-6 shadow-glass space-y-4">
               <div className="flex items-center justify-between">
                 <div>
                   <div className="text-xs text-cream-300 font-semibold">
                     {db.settings.storeName} · LINE 會員卡
                   </div>
-                  <h2 className="text-xl font-bold mt-1">
-                    {activeMember ? activeMember.name : customerName}
-                  </h2>
+                  <h2 className="text-xl font-bold mt-1">{registeredMember.name}</h2>
+                  <div className="text-xs text-cream-300 tabular-nums">{registeredMember.phone}</div>
                 </div>
                 <div className="w-12 h-12 rounded-2xl bg-white/10 flex items-center justify-center">
                   <Award className="w-6 h-6 text-amberwarm-100" />
                 </div>
               </div>
 
-              <div className="grid grid-cols-2 gap-3 pt-2">
+              <div className="grid grid-cols-2 gap-3 pt-1">
                 <div className="rounded-2xl bg-white/10 p-3.5">
                   <div className="text-[11px] text-cream-300">目前可用點數</div>
                   <div className="text-2xl font-extrabold text-amberwarm-100 mt-1 tabular-nums">
-                    {activeMember ? activeMember.points : 0}{' '}
-                    <span className="text-xs font-medium">點</span>
+                    {registeredMember.points} <span className="text-xs font-medium">點</span>
                   </div>
                 </div>
                 <div className="rounded-2xl bg-white/10 p-3.5">
-                  <div className="text-[11px] text-cream-300">累積消費金額</div>
+                  <div className="text-[11px] text-cream-300">累積消費總額</div>
                   <div className="text-2xl font-extrabold text-white mt-1 tabular-nums">
-                    NT${activeMember ? activeMember.totalSpent.toLocaleString() : 0}
+                    NT${registeredMember.totalSpent.toLocaleString()}
                   </div>
                 </div>
               </div>
 
-              <div className="text-[11px] text-cream-200 pt-1">
-                集點規則：每消費 NT${db.settings.pointsEarnPerAmount} 累積 1 點 · 每 1 點可折抵 NT$
-                {db.settings.pointsRedeemValue}
+              <div className="text-[11px] text-cream-200">
+                每消費 NT${db.settings.pointsEarnPerAmount} 累積 1 點 · 點數可直接兌換下方門市商品
               </div>
             </section>
 
-            {/* Phone Bind / Lookup Form */}
-            <form
-              onSubmit={handleBindMember}
-              className="rounded-3xl bg-white border border-stone-200/80 p-5 shadow-soft space-y-3"
-            >
-              <h3 className="text-sm font-bold text-espresso-900 flex items-center gap-1.5">
-                <UserCheck className="w-4 h-4 text-[#06C755]" />
-                查詢 / 綁定會員手機號碼
-              </h3>
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                <input
-                  type="tel"
-                  required
-                  value={customerPhone}
-                  onChange={(e) => setCustomerPhone(e.target.value)}
-                  placeholder="輸入手機號碼 (例 0912345678)"
-                  className="min-h-[44px] px-3.5 rounded-2xl bg-cream-50 border border-stone-200 text-sm tabular-nums"
-                />
-                <input
-                  type="text"
-                  value={customerName}
-                  onChange={(e) => setCustomerName(e.target.value)}
-                  placeholder="您的稱呼"
-                  className="min-h-[44px] px-3.5 rounded-2xl bg-cream-50 border border-stone-200 text-sm"
-                />
+            {/* Redeem Success Banner */}
+            {redeemOrder && (
+              <div className="rounded-3xl bg-emerald-50 border border-emerald-200 p-4 space-y-1.5">
+                <div className="flex items-center gap-2 text-emerald-800 font-bold text-sm">
+                  <CheckCircle2 className="w-5 h-5" />
+                  <span>商品兌換成功！取餐單號 #{redeemOrder.orderNumber}</span>
+                </div>
+                <p className="text-xs text-emerald-700">
+                  已送出「{redeemOrder.items[0]?.productName}」至門市櫃台準備出餐，請憑單號取餐！
+                </p>
               </div>
-              <button
-                type="submit"
-                className="w-full min-h-[44px] rounded-2xl bg-espresso-900 text-white text-xs font-bold hover:bg-espresso-700 cursor-pointer"
-              >
-                儲存並綁定會員資料
-              </button>
-              {bindMessage && (
-                <div className="text-xs font-semibold text-emerald-700 bg-emerald-50 rounded-xl px-3 py-2">
-                  {bindMessage}
+            )}
+
+            {redeemError && (
+              <div className="rounded-2xl bg-red-50 border border-red-200 px-4 py-2.5 text-xs font-semibold text-red-700">
+                {redeemError}
+              </div>
+            )}
+
+            {/* Point Product Redemption Storefront */}
+            <section className="rounded-3xl bg-white border border-stone-200/80 p-5 shadow-soft space-y-3">
+              <div className="flex items-center justify-between">
+                <h3 className="text-sm font-bold text-espresso-900 flex items-center gap-1.5">
+                  <Sparkles className="w-4 h-4 text-amberwarm-600" />
+                  會員點數兌換商品
+                </h3>
+                <span className="text-xs font-bold text-amberwarm-700 tabular-nums">
+                  我的點數：{registeredMember.points} 點
+                </span>
+              </div>
+
+              {redeemableProducts.length === 0 ? (
+                <p className="text-xs text-espresso-400">目前尚無設定可兌換商品</p>
+              ) : (
+                <div className="space-y-2.5">
+                  {redeemableProducts.map((prod) => {
+                    const cost = prod.redeemPoints || 0;
+                    const enough = registeredMember.points >= cost;
+                    return (
+                      <div
+                        key={prod.id}
+                        className="rounded-2xl bg-cream-50 border border-stone-200/70 p-3.5 flex items-center justify-between gap-3"
+                      >
+                        <div>
+                          <div className="text-sm font-bold text-espresso-900">{prod.name}</div>
+                          <div className="text-xs text-espresso-500 tabular-nums">
+                            原價 NT${prod.price} · 兌換需{' '}
+                            <span className="font-bold text-amberwarm-700">{cost} 點</span>
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          disabled={!enough}
+                          onClick={() => handleRedeemProduct(prod)}
+                          className={`min-h-[40px] px-4 rounded-xl text-xs font-bold transition-all shrink-0 ${
+                            enough
+                              ? 'bg-espresso-900 text-white hover:bg-espresso-700 cursor-pointer'
+                              : 'bg-stone-200 text-stone-500 cursor-not-allowed'
+                          }`}
+                        >
+                          {enough ? '立即兌換' : `尚缺 ${cost - registeredMember.points} 點`}
+                        </button>
+                      </div>
+                    );
+                  })}
                 </div>
               )}
-            </form>
+            </section>
 
             {/* Point Transaction History */}
             <section className="rounded-3xl bg-white border border-stone-200/80 p-5 shadow-soft space-y-3">
               <h3 className="text-sm font-bold text-espresso-900 flex items-center gap-1.5">
                 <Clock className="w-4 h-4 text-amberwarm-600" />
-                點數異動明細
+                點數累積與兌換明細
               </h3>
               {memberPointHistory.length === 0 ? (
-                <p className="text-xs text-espresso-400">尚無點數累積或折抵紀錄</p>
+                <p className="text-xs text-espresso-400">尚無點數異動紀錄</p>
               ) : (
                 <div className="divide-y divide-stone-100">
                   {memberPointHistory.map((tx) => (
@@ -582,9 +663,9 @@ export default function LiffOrderingPage() {
 
             {/* Recent Orders */}
             <section className="rounded-3xl bg-white border border-stone-200/80 p-5 shadow-soft space-y-3">
-              <h3 className="text-sm font-bold text-espresso-900">近期點餐紀錄</h3>
+              <h3 className="text-sm font-bold text-espresso-900">近期點餐與兌換紀錄</h3>
               {memberOrderHistory.length === 0 ? (
-                <p className="text-xs text-espresso-400">尚無歷史訂單紀錄</p>
+                <p className="text-xs text-espresso-400">尚無歷史紀錄</p>
               ) : (
                 <div className="space-y-2">
                   {memberOrderHistory.slice(0, 6).map((ord) => (
@@ -601,7 +682,9 @@ export default function LiffOrderingPage() {
                         </div>
                       </div>
                       <div className="text-right tabular-nums font-bold text-amberwarm-700">
-                        NT${ord.total}
+                        {ord.total === 0 && ord.pointsUsed > 0
+                          ? `-${ord.pointsUsed} 點`
+                          : `NT$${ord.total}`}
                       </div>
                     </div>
                   ))}
@@ -612,17 +695,16 @@ export default function LiffOrderingPage() {
         )}
       </main>
 
-      {/* Fixed Bottom Checkout Bar */}
-      {pageTab === 'order' && cart.length > 0 && (
+      {registeredMember && pageTab === 'order' && cart.length > 0 && (
         <div className="fixed bottom-0 inset-x-0 z-40 p-4 bg-white/95 backdrop-blur-md border-t border-stone-200">
           <div className="max-w-lg mx-auto">
             <button
               type="button"
               disabled={submitting}
-              onClick={handleSubmit}
+              onClick={handleSubmitTakeout}
               className="w-full min-h-[54px] px-6 rounded-3xl bg-[#06C755] text-white font-bold text-base hover:brightness-95 flex items-center justify-between cursor-pointer shadow-soft"
             >
-              <span className="tabular-nums">送出點餐 ({totalQty} 份)</span>
+              <span className="tabular-nums">送出外帶點餐 ({totalQty} 份)</span>
               <span className="tabular-nums">NT${totalAmount}</span>
             </button>
           </div>

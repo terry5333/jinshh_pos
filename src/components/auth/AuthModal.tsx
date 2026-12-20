@@ -141,25 +141,23 @@ export function AuthModal({
 
           {showHint && (
             <div className="mt-2 rounded-2xl bg-cream-100 p-3.5 text-xs text-espresso-700 space-y-2">
-              {mode === 'lockscreen' && (
-                <div className="flex items-center justify-between gap-2">
-                  <span className="inline-flex items-center gap-1.5">
-                    <Lock className="w-3.5 h-3.5 text-espresso-500" />
-                    店員（林小晴 · 點餐/結帳）
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => handlePatternComplete(DEFAULT_PATTERNS.staff)}
-                    className="px-2.5 py-1 rounded-xl bg-white border border-stone-200 font-mono font-semibold text-espresso-900 hover:bg-amberwarm-50 cursor-pointer tabular-nums"
-                  >
-                    {DEFAULT_PATTERNS.staff}
-                  </button>
-                </div>
-              )}
+              <div className="flex items-center justify-between gap-2">
+                <span className="inline-flex items-center gap-1.5">
+                  <Lock className="w-3.5 h-3.5 text-espresso-500" />
+                  林小晴（全權限 POS / 設定）
+                </span>
+                <button
+                  type="button"
+                  onClick={() => handlePatternComplete(DEFAULT_PATTERNS.staff)}
+                  className="px-2.5 py-1 rounded-xl bg-white border border-stone-200 font-mono font-semibold text-espresso-900 hover:bg-amberwarm-50 cursor-pointer tabular-nums"
+                >
+                  {DEFAULT_PATTERNS.staff}
+                </button>
+              </div>
               <div className="flex items-center justify-between gap-2">
                 <span className="inline-flex items-center gap-1.5">
                   <ShieldCheck className="w-3.5 h-3.5 text-amberwarm-600" />
-                  店長（陳柏宇 · 全權限/作廢/後台）
+                  陳柏宇（全權限 POS / 設定）
                 </span>
                 <button
                   type="button"

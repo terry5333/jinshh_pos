@@ -36,6 +36,7 @@ export function MenuManagerPanel({ manager, onNotify }: MenuManagerPanelProps) {
     categoryId: '',
     description: '',
     price: 60,
+    redeemPoints: 0,
     stock: 30,
     safetyStock: 8,
     available: true,
@@ -77,6 +78,7 @@ export function MenuManagerPanel({ manager, onNotify }: MenuManagerPanelProps) {
       categoryId: sortedCategories[0]?.id || '',
       description: '',
       price: 60,
+      redeemPoints: 0,
       stock: 50,
       safetyStock: 10,
       available: true,
@@ -92,6 +94,7 @@ export function MenuManagerPanel({ manager, onNotify }: MenuManagerPanelProps) {
       categoryId: p.categoryId,
       description: p.description || '',
       price: p.price,
+      redeemPoints: p.redeemPoints || 0,
       stock: p.stock,
       safetyStock: p.safetyStock,
       available: p.available,
@@ -317,7 +320,12 @@ export function MenuManagerPanel({ manager, onNotify }: MenuManagerPanelProps) {
                           <div className="text-xs text-espresso-500">{catName}</div>
                         </td>
                         <td className="py-3 px-2 font-bold text-espresso-900 tabular-nums">
-                          NT${prod.price}
+                          <div>NT${prod.price}</div>
+                          {prod.redeemPoints && prod.redeemPoints > 0 && (
+                            <div className="text-[11px] font-semibold text-amberwarm-700">
+                              {prod.redeemPoints} 點可兌換
+                            </div>
+                          )}
                         </td>
                         <td className="py-3 px-2 tabular-nums">
                           <span
@@ -550,6 +558,25 @@ export function MenuManagerPanel({ manager, onNotify }: MenuManagerPanelProps) {
                   />
                 </div>
               </div>
+            </div>
+
+            <div>
+              <label className="block text-xs font-bold text-espresso-700 mb-1">
+                會員點數兌換門檻（點數，填 0 代表不開放兌換）
+              </label>
+              <input
+                type="number"
+                min={0}
+                value={prodForm.redeemPoints}
+                onChange={(e) =>
+                  setProdForm((p) => ({
+                    ...p,
+                    redeemPoints: Math.max(0, Number(e.target.value) || 0),
+                  }))
+                }
+                placeholder="例如：30"
+                className="w-full min-h-[42px] px-3 rounded-2xl bg-cream-50 border border-stone-200 text-sm tabular-nums"
+              />
             </div>
 
             <div>

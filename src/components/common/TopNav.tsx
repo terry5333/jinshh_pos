@@ -5,24 +5,20 @@ import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import {
   Coffee,
-  ChefHat,
   Settings,
   AlertTriangle,
   Lock,
   RefreshCw,
   Wifi,
-  ShieldCheck,
   UserCheck,
-  QrCode,
 } from 'lucide-react';
 import { usePos } from '@/lib/store';
 
 interface TopNavProps {
   onOpenShiftSwitch?: () => void;
-  onOpenQrModal?: () => void;
 }
 
-export function TopNav({ onOpenShiftSwitch, onOpenQrModal }: TopNavProps) {
+export function TopNav({ onOpenShiftSwitch }: TopNavProps) {
   const pathname = usePathname();
   const { db, currentEmployee, lockSystem, lowStockProducts, syncMode } = usePos();
 
@@ -45,9 +41,7 @@ export function TopNav({ onOpenShiftSwitch, onOpenQrModal }: TopNavProps) {
               <div className="flex items-center gap-1.5 text-[11px] text-espresso-500">
                 <Wifi className="w-3 h-3 text-emerald-600" />
                 <span>
-                  {syncMode === 'firebase'
-                    ? 'Firebase 即時同步中'
-                    : '多視窗即時同步'}
+                  {syncMode === 'firebase' ? 'Firebase 即時同步中' : '多視窗即時同步'}
                 </span>
               </div>
             </div>
@@ -64,11 +58,11 @@ export function TopNav({ onOpenShiftSwitch, onOpenQrModal }: TopNavProps) {
           )}
         </div>
 
-        {/* Minimal Primary Navigation: POS, KDS, QR Ordering, /setting */}
+        {/* Clean Navigation: POS Root (/) & Settings (/setting) */}
         <nav aria-label="主導覽列" className="flex items-center gap-1.5 bg-cream-200/70 p-1 rounded-2xl">
           <Link
             href="/"
-            className={`inline-flex items-center gap-1.5 px-3 sm:px-3.5 min-h-[40px] rounded-xl text-xs sm:text-sm font-semibold transition-all cursor-pointer ${
+            className={`inline-flex items-center gap-1.5 px-4 min-h-[40px] rounded-xl text-xs sm:text-sm font-bold transition-all cursor-pointer ${
               pathname === '/'
                 ? 'bg-white text-espresso-900 shadow-sm'
                 : 'text-espresso-500 hover:text-espresso-900 hover:bg-white/50'
@@ -79,43 +73,8 @@ export function TopNav({ onOpenShiftSwitch, onOpenQrModal }: TopNavProps) {
           </Link>
 
           <Link
-            href="/kds"
-            className={`inline-flex items-center gap-1.5 px-3 sm:px-3.5 min-h-[40px] rounded-xl text-xs sm:text-sm font-semibold transition-all cursor-pointer ${
-              pathname === '/kds'
-                ? 'bg-white text-espresso-900 shadow-sm'
-                : 'text-espresso-500 hover:text-espresso-900 hover:bg-white/50'
-            }`}
-          >
-            <ChefHat className="w-4 h-4 shrink-0" />
-            <span className="hidden md:inline">廚房 KDS</span>
-          </Link>
-
-          {onOpenQrModal ? (
-            <button
-              type="button"
-              onClick={onOpenQrModal}
-              className="inline-flex items-center gap-1.5 px-3 sm:px-3.5 min-h-[40px] rounded-xl text-xs sm:text-sm font-semibold text-espresso-600 hover:text-espresso-900 hover:bg-white/60 transition-all cursor-pointer"
-            >
-              <QrCode className="w-4 h-4 shrink-0 text-amberwarm-700" />
-              <span className="hidden md:inline">掃碼點餐</span>
-            </button>
-          ) : (
-            <Link
-              href="/liff"
-              className={`inline-flex items-center gap-1.5 px-3 sm:px-3.5 min-h-[40px] rounded-xl text-xs sm:text-sm font-semibold transition-all cursor-pointer ${
-                pathname === '/liff'
-                  ? 'bg-white text-espresso-900 shadow-sm'
-                  : 'text-espresso-500 hover:text-espresso-900 hover:bg-white/50'
-              }`}
-            >
-              <QrCode className="w-4 h-4 shrink-0" />
-              <span className="hidden md:inline">掃碼點餐</span>
-            </Link>
-          )}
-
-          <Link
             href="/setting"
-            className={`inline-flex items-center gap-1.5 px-3 sm:px-4 min-h-[40px] rounded-xl text-xs sm:text-sm font-bold transition-all cursor-pointer ${
+            className={`inline-flex items-center gap-1.5 px-4 min-h-[40px] rounded-xl text-xs sm:text-sm font-bold transition-all cursor-pointer ${
               pathname === '/setting' || pathname === '/admin'
                 ? 'bg-espresso-900 text-white shadow-sm'
                 : 'bg-amberwarm-100/80 text-amberwarm-700 hover:bg-amberwarm-100'
@@ -126,20 +85,16 @@ export function TopNav({ onOpenShiftSwitch, onOpenQrModal }: TopNavProps) {
           </Link>
         </nav>
 
-        {/* Employee Shift Controls */}
+        {/* Employee Shift Controls (All staff share full permissions) */}
         <div className="flex items-center gap-2">
           {currentEmployee ? (
             <>
               <div className="hidden sm:flex items-center gap-2 px-3 py-1.5 rounded-2xl bg-white border border-stone-200/80">
-                {currentEmployee.role === 'manager' ? (
-                  <ShieldCheck className="w-4 h-4 text-amberwarm-600" />
-                ) : (
-                  <UserCheck className="w-4 h-4 text-espresso-500" />
-                )}
+                <UserCheck className="w-4 h-4 text-amberwarm-600" />
                 <div className="text-xs leading-tight">
                   <span className="font-bold text-espresso-900">{currentEmployee.name}</span>
                   <span className="ml-1.5 px-1.5 py-0.5 rounded-md bg-cream-200 text-[10px] font-semibold text-espresso-700">
-                    {currentEmployee.role === 'manager' ? '店長' : '店員'}
+                    全權限人員
                   </span>
                 </div>
               </div>
