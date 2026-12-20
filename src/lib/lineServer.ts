@@ -274,8 +274,8 @@ export async function setupStoreRichMenus(options: {
     {
       size: { width: 1200, height: 405 },
       selected: true,
-      name: `${options.storeName} - 加入會員圖文選單`,
-      chatBarText: '立即加入會員 / 綁定 LINE',
+      name: `${options.storeName} - 加入會員圖文選單`.slice(0, 300),
+      chatBarText: '加入 LINE 會員',
       areas: [
         {
           bounds: { x: 0, y: 0, width: 1200, height: 405 },
@@ -295,8 +295,8 @@ export async function setupStoreRichMenus(options: {
     {
       size: { width: 1200, height: 405 },
       selected: true,
-      name: `${options.storeName} - 外帶點餐與會員中心`,
-      chatBarText: '外帶點餐 ｜ 會員中心',
+      name: `${options.storeName} - 外帶點餐與會員中心`.slice(0, 300),
+      chatBarText: '外帶點餐｜會員中心',
       areas: [
         {
           bounds: { x: 0, y: 0, width: 600, height: 405 },
