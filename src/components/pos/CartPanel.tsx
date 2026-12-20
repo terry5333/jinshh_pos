@@ -13,7 +13,7 @@ import {
   UtensilsCrossed,
   Clock,
 } from 'lucide-react';
-import { calculateOrderTotals } from '@/lib/store';
+import { calculateOrderTotals, usePos } from '@/lib/store';
 import type {
   DiscountConfig,
   Member,
@@ -21,14 +21,10 @@ import type {
   OrderType,
 } from '@/types/pos';
 
-const TABLES = ['A1', 'A2', 'A3', 'A4', 'A5', 'B1', 'B2', 'B3'];
-
 interface CartPanelProps {
   items: OrderItem[];
   orderType: OrderType;
-  setOrderType: (t: OrderType) => void;
   tableNo: string;
-  setTableNo: (table: string) => void;
   discountConfig: DiscountConfig;
   setDiscountConfig: (d: DiscountConfig) => void;
   memberPhone: string;
@@ -48,9 +44,7 @@ interface CartPanelProps {
 export function CartPanel({
   items,
   orderType,
-  setOrderType,
   tableNo,
-  setTableNo,
   discountConfig,
   setDiscountConfig,
   memberPhone,
@@ -66,14 +60,17 @@ export function CartPanel({
   onOpenHeldDrawer,
   onOpenCheckout,
 }: CartPanelProps) {
+  const { db } = usePos();
   const [showHoldPrompt, setShowHoldPrompt] = useState(false);
   const [holdLabel, setHoldLabel] = useState('');
   const [showDiscountBox, setShowDiscountBox] = useState(false);
 
-  const { subtotal, discount, pointsUsed, total } = calculateOrderTotals(
+  const { subtotal, discount, pointsDiscountAmount, total } = calculateOrderTotals(
     items,
     discountConfig,
-    pointsToRedeem
+    pointsToRedeem,
+    db.settings.pointsEarnPerAmount,
+    db.settings.pointsRedeemValue
   );
 
   const totalQty = items.reduce((s, i) => s + i.quantity, 0);
@@ -81,7 +78,7 @@ export function CartPanel({
   const submitHold = (e: React.FormEvent) => {
     e.preventDefault();
     onHoldOrder(
-      holdLabel.trim() || (orderType === 'dine-in' ? `桌號 ${tableNo}` : '外帶暫存')
+      holdLabel.trim() || (orderType === 'dine-in' ? tableNo : '外帶暫存')
     );
     setHoldLabel('');
     setShowHoldPrompt(false);
@@ -92,70 +89,41 @@ export function CartPanel({
       aria-label="結帳購物車"
       className="flex flex-col h-full rounded-4xl bg-white/95 backdrop-blur-md border border-stone-200/80 shadow-soft overflow-hidden"
     >
-      {/* Top Bar: Order Type & Held Orders */}
-      <div className="p-4 border-b border-stone-200/70 space-y-3 bg-cream-50/70">
-        <div className="flex items-center justify-between gap-2">
-          <div className="flex p-1 rounded-2xl bg-cream-200/80 flex-1">
-            <button
-              type="button"
-              onClick={() => setOrderType('dine-in')}
-              className={`flex-1 min-h-[42px] rounded-xl text-xs sm:text-sm font-bold flex items-center justify-center gap-1.5 transition-all cursor-pointer ${
-                orderType === 'dine-in'
-                  ? 'bg-white text-espresso-900 shadow-xs'
-                  : 'text-espresso-500 hover:text-espresso-900'
-              }`}
-            >
+      {/* Top Bar: Active Table / Takeout Indicator & Held Orders */}
+      <div className="p-4 border-b border-stone-200/70 flex items-center justify-between gap-2 bg-cream-50/70">
+        <div className="flex items-center gap-2.5">
+          <div className="w-10 h-10 rounded-2xl bg-espresso-900 text-white flex items-center justify-center shrink-0">
+            {orderType === 'dine-in' ? (
               <UtensilsCrossed className="w-4 h-4" />
-              內用
-            </button>
-            <button
-              type="button"
-              onClick={() => setOrderType('takeout')}
-              className={`flex-1 min-h-[42px] rounded-xl text-xs sm:text-sm font-bold flex items-center justify-center gap-1.5 transition-all cursor-pointer ${
-                orderType === 'takeout'
-                  ? 'bg-white text-espresso-900 shadow-xs'
-                  : 'text-espresso-500 hover:text-espresso-900'
-              }`}
-            >
+            ) : (
               <ShoppingBag className="w-4 h-4" />
-              外帶
-            </button>
-          </div>
-
-          <button
-            type="button"
-            onClick={onOpenHeldDrawer}
-            className="relative min-h-[44px] px-3.5 rounded-2xl bg-white border border-stone-200 text-xs font-bold text-espresso-800 hover:bg-cream-100 flex items-center gap-1.5 cursor-pointer shrink-0"
-          >
-            <Clock className="w-4 h-4 text-amberwarm-600" />
-            <span>掛單</span>
-            {heldCount > 0 && (
-              <span className="px-1.5 py-0.5 rounded-full bg-amberwarm-600 text-white text-[11px] tabular-nums">
-                {heldCount}
-              </span>
             )}
-          </button>
+          </div>
+          <div>
+            <div className="text-sm font-bold text-espresso-900">
+              {orderType === 'dine-in' ? `內用 · ${tableNo}` : '外帶點餐'}
+            </div>
+            <div className="text-[11px] text-espresso-500">
+              {db.settings.checkoutTiming === 'pay_after'
+                ? '餐後結帳模式（先送廚後收款）'
+                : '點餐即結帳模式'}
+            </div>
+          </div>
         </div>
 
-        {orderType === 'dine-in' && (
-          <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5">
-            <span className="text-xs font-semibold text-espresso-500 shrink-0 mr-1">桌號</span>
-            {TABLES.map((t) => (
-              <button
-                key={t}
-                type="button"
-                onClick={() => setTableNo(t)}
-                className={`min-w-[40px] min-h-[36px] px-2.5 rounded-xl text-xs font-bold transition-all cursor-pointer tabular-nums ${
-                  tableNo === t
-                    ? 'bg-espresso-900 text-white'
-                    : 'bg-white border border-stone-200 text-espresso-700 hover:bg-cream-100'
-                }`}
-              >
-                {t}
-              </button>
-            ))}
-          </div>
-        )}
+        <button
+          type="button"
+          onClick={onOpenHeldDrawer}
+          className="relative min-h-[42px] px-3.5 rounded-2xl bg-white border border-stone-200 text-xs font-bold text-espresso-800 hover:bg-cream-100 flex items-center gap-1.5 cursor-pointer shrink-0"
+        >
+          <Clock className="w-4 h-4 text-amberwarm-600" />
+          <span>掛單</span>
+          {heldCount > 0 && (
+            <span className="px-1.5 py-0.5 rounded-full bg-amberwarm-600 text-white text-[11px] tabular-nums">
+              {heldCount}
+            </span>
+          )}
+        </button>
       </div>
 
       {/* Cart Items List */}
@@ -163,8 +131,10 @@ export function CartPanel({
         {items.length === 0 ? (
           <div className="h-full min-h-[200px] flex flex-col items-center justify-center text-center text-espresso-400 px-4">
             <ShoppingBag className="w-10 h-10 mb-2.5 opacity-45" />
-            <p className="text-sm font-semibold text-espresso-500">尚未加入任何品項</p>
-            <p className="text-xs mt-1">請從左側點選商品並選擇客製化規格</p>
+            <p className="text-sm font-semibold text-espresso-500">
+              {orderType === 'dine-in' ? `${tableNo} 尚未點選餐點` : '外帶單尚未加入品項'}
+            </p>
+            <p className="text-xs mt-1">請從左側點選菜單品項加入</p>
           </div>
         ) : (
           items.map((item) => (
@@ -238,7 +208,6 @@ export function CartPanel({
       {/* Member Lookup & Discount Tools */}
       {items.length > 0 && (
         <div className="px-4 py-3 border-t border-stone-200/70 bg-cream-50/50 space-y-2.5">
-          {/* Member Phone Quick Lookup */}
           <div className="flex items-center gap-2">
             <div className="relative flex-1">
               <UserSearch className="w-4 h-4 text-espresso-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
@@ -249,7 +218,7 @@ export function CartPanel({
                   setMemberPhone(e.target.value);
                   setPointsToRedeem(0);
                 }}
-                placeholder="會員手機 (例: 0912345678)"
+                placeholder="會員手機查詢/集點 (0912345678)"
                 aria-label="會員手機號碼查詢"
                 className="w-full min-h-[40px] pl-9 pr-3 rounded-2xl bg-white border border-stone-200 text-xs text-espresso-900 placeholder:text-espresso-400 focus:outline-none focus-visible:ring-2 focus-visible:ring-amberwarm-600 tabular-nums"
               />
@@ -274,7 +243,7 @@ export function CartPanel({
               <div>
                 <span className="font-bold text-espresso-900">{matchedMember.name}</span>
                 <span className="ml-2 text-amberwarm-700 font-semibold tabular-nums">
-                  可用 {matchedMember.points} 點
+                  {matchedMember.points} 點（1點折${db.settings.pointsRedeemValue}）
                 </span>
               </div>
               {matchedMember.points > 0 && (
@@ -282,7 +251,12 @@ export function CartPanel({
                   type="button"
                   onClick={() =>
                     setPointsToRedeem(
-                      pointsToRedeem > 0 ? 0 : Math.min(matchedMember.points, subtotal - discount)
+                      pointsToRedeem > 0
+                        ? 0
+                        : Math.min(
+                            matchedMember.points,
+                            Math.floor((subtotal - discount) / Math.max(1, db.settings.pointsRedeemValue))
+                          )
                     )
                   }
                   className={`px-2.5 py-1 rounded-xl font-bold cursor-pointer transition-colors ${
@@ -291,7 +265,7 @@ export function CartPanel({
                       : 'bg-white border border-amberwarm-300 text-amberwarm-700 hover:bg-amberwarm-100'
                   }`}
                 >
-                  {pointsToRedeem > 0 ? `已折 $${pointsUsed}` : '全額折抵'}
+                  {pointsToRedeem > 0 ? `已折 $${pointsDiscountAmount}` : '點數折抵'}
                 </button>
               )}
             </div>
@@ -304,7 +278,7 @@ export function CartPanel({
                   { label: '無折扣', type: 'none' as const, val: 0 },
                   { label: '9 折', type: 'percent' as const, val: 10 },
                   { label: '85 折', type: 'percent' as const, val: 15 },
-                  { label: '折 $50', type: 'fixed' as const, val: 50 },
+                  { label: '折 $20', type: 'fixed' as const, val: 20 },
                 ].map((preset) => {
                   const active =
                     discountConfig.type === preset.type && discountConfig.value === preset.val;
@@ -326,38 +300,6 @@ export function CartPanel({
                   );
                 })}
               </div>
-              <div className="flex items-center gap-2">
-                <select
-                  aria-label="折扣類型"
-                  value={discountConfig.type}
-                  onChange={(e) =>
-                    setDiscountConfig({
-                      type: e.target.value as DiscountConfig['type'],
-                      value: e.target.value === 'none' ? 0 : discountConfig.value || 10,
-                    })
-                  }
-                  className="min-h-[36px] px-2.5 rounded-xl bg-cream-50 border border-stone-200 text-xs font-medium"
-                >
-                  <option value="none">無折扣</option>
-                  <option value="percent">折扣 %</option>
-                  <option value="fixed">折讓金額 $</option>
-                </select>
-                {discountConfig.type !== 'none' && (
-                  <input
-                    type="number"
-                    min={0}
-                    max={discountConfig.type === 'percent' ? 100 : subtotal}
-                    value={discountConfig.value}
-                    onChange={(e) =>
-                      setDiscountConfig({
-                        ...discountConfig,
-                        value: Math.max(0, Number(e.target.value) || 0),
-                      })
-                    }
-                    className="flex-1 min-h-[36px] px-3 rounded-xl bg-cream-50 border border-stone-200 text-xs tabular-nums"
-                  />
-                )}
-              </div>
             </div>
           )}
         </div>
@@ -376,10 +318,10 @@ export function CartPanel({
               <span className="tabular-nums font-semibold">-NT${discount}</span>
             </div>
           )}
-          {pointsUsed > 0 && (
+          {pointsDiscountAmount > 0 && (
             <div className="flex justify-between text-amberwarm-700">
               <span>會員點數折抵</span>
-              <span className="tabular-nums font-semibold">-NT${pointsUsed}</span>
+              <span className="tabular-nums font-semibold">-NT${pointsDiscountAmount}</span>
             </div>
           )}
           <div className="flex justify-between items-baseline pt-1 text-base font-bold text-espresso-900">
@@ -441,7 +383,9 @@ export function CartPanel({
               className="flex-1 min-h-[52px] px-5 rounded-2xl bg-espresso-900 text-white font-bold text-base hover:bg-espresso-700 disabled:opacity-40 disabled:cursor-not-allowed flex items-center justify-center gap-2 transition-all cursor-pointer shadow-sm"
             >
               <CreditCard className="w-5 h-5" />
-              <span>前往結帳</span>
+              <span>
+                {db.settings.checkoutTiming === 'pay_after' ? '送出至廚房 (餐後結)' : '前往結帳'}
+              </span>
             </button>
           </div>
         )}

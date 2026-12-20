@@ -38,6 +38,7 @@ export interface Product {
   stock: number;
   safetyStock: number;
   modifiers: ModifierGroup[];
+  modifierGroupIds?: string[];
   available: boolean;
 }
 
@@ -87,6 +88,7 @@ export interface Order {
   cashReceived?: number;
   changeGiven?: number;
   status: OrderStatus;
+  paid?: boolean;
   voidReason?: string;
   voidedBy?: string;
   voidedAt?: number;
@@ -112,6 +114,16 @@ export interface HeldOrder {
   heldAt: number;
 }
 
+export interface PointTransaction {
+  id: string;
+  memberId: string;
+  delta: number;
+  balanceAfter: number;
+  reason: string;
+  orderNumber?: string;
+  createdAt: number;
+}
+
 export interface Member {
   id: string;
   phone: string;
@@ -122,11 +134,48 @@ export interface Member {
   createdAt: number;
 }
 
+export interface DiningTable {
+  id: string;
+  name: string;
+  seats: number;
+  active: boolean;
+}
+
+export interface StoreSettings {
+  storeName: string;
+  storePhone: string;
+  storeAddress: string;
+  receiptFooter: string;
+  isOpen: boolean;
+  businessHoursText: string;
+  takeoutEnabled: boolean;
+  takeoutPrepMinutes: number;
+  qrOrderingEnabled: boolean;
+  qrWelcomeNote: string;
+  checkoutTiming: 'pay_first' | 'pay_after';
+  enabledPayments: {
+    cash: boolean;
+    card: boolean;
+    line_pay: boolean;
+  };
+  kdsWarnMinutes: number;
+  kdsSoundEnabled: boolean;
+  pointsEarnPerAmount: number;
+  pointsRedeemValue: number;
+  quickNotes: string[];
+}
+
 export type AuditAction =
   | 'LOGIN'
   | 'SHIFT_SWITCH'
   | 'VOID_ORDER'
   | 'UPDATE_PRODUCT'
+  | 'CREATE_PRODUCT'
+  | 'DELETE_PRODUCT'
+  | 'UPDATE_CATEGORY'
+  | 'UPDATE_MODIFIER'
+  | 'UPDATE_SETTINGS'
+  | 'UPDATE_MEMBER_POINTS'
   | 'RESTOCK_PRODUCT'
   | 'UPDATE_PATTERN'
   | 'CREATE_EMPLOYEE'
@@ -157,10 +206,14 @@ export interface LineMessagePreview {
 export interface PosDatabaseState {
   employees: Employee[];
   categories: Category[];
+  modifierTemplates: ModifierGroup[];
   products: Product[];
+  tables: DiningTable[];
+  settings: StoreSettings;
   orders: Order[];
   heldOrders: HeldOrder[];
   members: Member[];
+  pointTransactions: PointTransaction[];
   auditLogs: AuditLog[];
   linePreviews: LineMessagePreview[];
   orderSequence: number;

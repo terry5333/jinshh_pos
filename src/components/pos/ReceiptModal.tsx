@@ -2,7 +2,7 @@
 
 import React, { useState } from 'react';
 import { Printer, X, MessageSquare, Receipt } from 'lucide-react';
-import { STORE_NAME } from '@/lib/seedData';
+import { usePos } from '@/lib/store';
 import { LineFlexPreviewCard } from '@/components/line/LineFlexPreviewCard';
 import type { LineMessagePreview, Order } from '@/types/pos';
 
@@ -19,6 +19,7 @@ const PAYMENT_LABEL: Record<Order['paymentMethod'], string> = {
 };
 
 export function ReceiptModal({ order, linePreview, onClose }: ReceiptModalProps) {
+  const { db } = usePos();
   const [tab, setTab] = useState<'receipt' | 'line'>('receipt');
 
   if (!order) return null;
@@ -76,8 +77,8 @@ export function ReceiptModal({ order, linePreview, onClose }: ReceiptModalProps)
               className="w-full max-w-[320px] bg-white text-neutral-900 p-5 rounded-xl shadow-soft border border-stone-200 font-mono text-xs leading-relaxed"
             >
               <div className="text-center border-b border-dashed border-neutral-400 pb-3 mb-3">
-                <div className="text-base font-bold tracking-tight">{STORE_NAME}</div>
-                <div className="text-[11px] text-neutral-600 mt-0.5">交易明細與取餐單</div>
+                <div className="text-base font-bold tracking-tight">{db.settings.storeName}</div>
+                <div className="text-[11px] text-neutral-600 mt-0.5">{db.settings.storePhone}</div>
                 <div className="mt-2 inline-block px-3 py-1 border border-neutral-900 font-bold text-sm tabular-nums">
                   取餐單號 #{order.orderNumber}
                 </div>
@@ -173,7 +174,7 @@ export function ReceiptModal({ order, linePreview, onClose }: ReceiptModalProps)
               )}
 
               <div className="text-center text-[10px] text-neutral-500 space-y-1">
-                <div>感謝您的光臨，祝您有美好的一天</div>
+                <div>{db.settings.receiptFooter}</div>
                 <div className="tracking-widest">|||| ||| || |||| ||| ||||</div>
               </div>
             </div>

@@ -2,6 +2,7 @@
 
 import React, { useEffect, useMemo, useState } from 'react';
 import { X, Minus, Plus, Check } from 'lucide-react';
+import { usePos } from '@/lib/store';
 import type { OrderItem, Product, SelectedModifier } from '@/types/pos';
 
 interface ModifierModalProps {
@@ -11,14 +12,20 @@ interface ModifierModalProps {
 }
 
 export function ModifierModal({ product, onClose, onConfirm }: ModifierModalProps) {
+  const { db, resolveProductModifiers } = usePos();
   const [selectedMap, setSelectedMap] = useState<Record<string, string[]>>({});
   const [quantity, setQuantity] = useState(1);
   const [note, setNote] = useState('');
 
+  const modifierGroups = useMemo(
+    () => (product ? resolveProductModifiers(product) : []),
+    [product, resolveProductModifiers]
+  );
+
   useEffect(() => {
     if (!product) return;
     const initial: Record<string, string[]> = {};
-    for (const group of product.modifiers) {
+    for (const group of modifierGroups) {
       if (group.required && !group.multiSelect && group.options.length > 0) {
         initial[group.id] = [group.options[0].id];
       } else {
@@ -28,7 +35,7 @@ export function ModifierModal({ product, onClose, onConfirm }: ModifierModalProp
     setSelectedMap(initial);
     setQuantity(1);
     setNote('');
-  }, [product]);
+  }, [modifierGroups, product]);
 
   useEffect(() => {
     if (!product) return;
@@ -42,7 +49,7 @@ export function ModifierModal({ product, onClose, onConfirm }: ModifierModalProp
   const selectedModifiers: SelectedModifier[] = useMemo(() => {
     if (!product) return [];
     const list: SelectedModifier[] = [];
-    for (const group of product.modifiers) {
+    for (const group of modifierGroups) {
       const chosenIds = selectedMap[group.id] || [];
       for (const opt of group.options) {
         if (chosenIds.includes(opt.id)) {
@@ -57,7 +64,7 @@ export function ModifierModal({ product, onClose, onConfirm }: ModifierModalProp
       }
     }
     return list;
-  }, [product, selectedMap]);
+  }, [modifierGroups, product, selectedMap]);
 
   if (!product) return null;
 
@@ -76,6 +83,19 @@ export function ModifierModal({ product, onClose, onConfirm }: ModifierModalProp
         return { ...prev, [groupId]: cur.filter((id) => id !== optionId) };
       }
       return { ...prev, [groupId]: [...cur, optionId] };
+    });
+  };
+
+  const toggleQuickNote = (chip: string) => {
+    setNote((prev) => {
+      const parts = prev
+        .split('、')
+        .map((s) => s.trim())
+        .filter(Boolean);
+      if (parts.includes(chip)) {
+        return parts.filter((s) => s !== chip).join('、');
+      }
+      return [...parts, chip].join('、');
     });
   };
 
@@ -127,10 +147,10 @@ export function ModifierModal({ product, onClose, onConfirm }: ModifierModalProp
 
         {/* Scrollable Modifiers */}
         <div className="flex-1 overflow-y-auto px-6 py-5 space-y-5">
-          {product.modifiers.length === 0 ? (
-            <p className="text-sm text-espresso-500">此商品無需客製化規格，可直接調整數量或備註。</p>
+          {modifierGroups.length === 0 ? (
+            <p className="text-sm text-espresso-500">此商品無額外客製化規格，可直接調整數量或備註。</p>
           ) : (
-            product.modifiers.map((group) => {
+            modifierGroups.map((group) => {
               const chosen = selectedMap[group.id] || [];
               return (
                 <fieldset key={group.id} className="space-y-2.5">
@@ -172,17 +192,39 @@ export function ModifierModal({ product, onClose, onConfirm }: ModifierModalProp
             })
           )}
 
-          <div>
-            <label htmlFor="item-note-input" className="block text-sm font-bold text-espresso-900 mb-2">
+          {/* Quick Notes Chips + Custom Note */}
+          <div className="space-y-2">
+            <label htmlFor="item-note-input" className="block text-sm font-bold text-espresso-900">
               廚房製作備註
             </label>
+            {db.settings.quickNotes.length > 0 && (
+              <div className="flex flex-wrap gap-1.5">
+                {db.settings.quickNotes.map((chip) => {
+                  const selected = note.includes(chip);
+                  return (
+                    <button
+                      key={chip}
+                      type="button"
+                      onClick={() => toggleQuickNote(chip)}
+                      className={`px-3 min-h-[34px] rounded-xl text-xs font-semibold border transition-colors cursor-pointer ${
+                        selected
+                          ? 'bg-espresso-900 border-espresso-900 text-white'
+                          : 'bg-cream-100 border-stone-200 text-espresso-700 hover:bg-cream-200'
+                      }`}
+                    >
+                      {chip}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
             <input
               id="item-note-input"
               type="text"
               value={note}
               onChange={(e) => setNote(e.target.value)}
-              placeholder="例如：去冰不加吸管、餐點後上..."
-              className="w-full min-h-[48px] px-4 rounded-2xl bg-cream-50 border border-stone-200 text-sm text-espresso-900 placeholder:text-espresso-400 focus:outline-none focus-visible:ring-2 focus-visible:ring-amberwarm-600"
+              placeholder="輸入其他客製備註..."
+              className="w-full min-h-[46px] px-4 rounded-2xl bg-cream-50 border border-stone-200 text-sm text-espresso-900 placeholder:text-espresso-400 focus:outline-none focus-visible:ring-2 focus-visible:ring-amberwarm-600"
             />
           </div>
         </div>
@@ -214,7 +256,7 @@ export function ModifierModal({ product, onClose, onConfirm }: ModifierModalProp
             onClick={handleConfirm}
             className="flex-1 min-h-[52px] px-5 rounded-2xl bg-espresso-900 text-white font-bold text-base hover:bg-espresso-700 active:scale-[0.99] transition-all flex items-center justify-between cursor-pointer shadow-sm"
           >
-            <span>加入購物車</span>
+            <span>加入點餐單</span>
             <span className="tabular-nums">NT${lineTotal}</span>
           </button>
         </div>

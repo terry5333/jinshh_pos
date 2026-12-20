@@ -7,23 +7,24 @@ service cloud.firestore {
   // Collection: warmpos_state
   // Document ID: main
   // Fields:
-  //   - employees: list (required, <= 100 entries) - Employee records with patternHash
-  //   - categories: list (required, <= 50 entries) - Product categories
-  //   - products: list (required, <= 300 entries) - Menu items and stock counts
-  //   - orders: list (required, <= 1000 entries) - Active, completed, and voided orders
-  //   - heldOrders: list (required, <= 200 entries) - Temporarily held orders
-  //   - members: list (required, <= 1000 entries) - Loyalty member records
-  //   - auditLogs: list (required, <= 500 entries) - Sensitive action audit trail
-  //   - linePreviews: list (required, <= 100 entries) - LINE Flex Message preview history
-  //   - orderSequence: int (required, >= 1) - Monotonic daily ticket sequence number
+  //   - employees: list (required, <= 100)
+  //   - categories: list (required, <= 50)
+  //   - modifierTemplates: list (optional/required, <= 100)
+  //   - products: list (required, <= 300)
+  //   - tables: list (optional/required, <= 100)
+  //   - settings: map (optional/required)
+  //   - orders: list (required, <= 1000)
+  //   - heldOrders: list (required, <= 200)
+  //   - members: list (required, <= 1000)
+  //   - pointTransactions: list (optional/required, <= 2000)
+  //   - auditLogs: list (required, <= 500)
+  //   - linePreviews: list (required, <= 100)
+  //   - orderSequence: int (required, >= 1)
   //
   // ===============================================================
 
   match /databases/{database}/documents {
 
-    // ===============================================================
-    // Helper Functions
-    // ===============================================================
     function isAuthenticated() {
       return request.auth != null;
     }
@@ -40,9 +41,8 @@ service cloud.firestore {
       return list is list && list.size() <= maxSize;
     }
 
-    // Domain Validator (enforced on both create and update)
     function isValidPosState(data) {
-      let allowedFields = [
+      let requiredFields = [
         'employees',
         'categories',
         'products',
@@ -53,14 +53,33 @@ service cloud.firestore {
         'linePreviews',
         'orderSequence'
       ];
+      let allowedFields = [
+        'employees',
+        'categories',
+        'modifierTemplates',
+        'products',
+        'tables',
+        'settings',
+        'orders',
+        'heldOrders',
+        'members',
+        'pointTransactions',
+        'auditLogs',
+        'linePreviews',
+        'orderSequence'
+      ];
       return hasOnlyAllowedFields(allowedFields) &&
-        hasRequiredFields(allowedFields) &&
+        hasRequiredFields(requiredFields) &&
         isValidList(data.employees, 100) &&
         isValidList(data.categories, 50) &&
+        (!('modifierTemplates' in data) || isValidList(data.modifierTemplates, 100)) &&
         isValidList(data.products, 300) &&
+        (!('tables' in data) || isValidList(data.tables, 100)) &&
+        (!('settings' in data) || data.settings is map) &&
         isValidList(data.orders, 1000) &&
         isValidList(data.heldOrders, 200) &&
         isValidList(data.members, 1000) &&
+        (!('pointTransactions' in data) || isValidList(data.pointTransactions, 2000)) &&
         isValidList(data.auditLogs, 500) &&
         isValidList(data.linePreviews, 100) &&
         data.orderSequence is int &&
@@ -75,7 +94,6 @@ service cloud.firestore {
       allow delete: if false;
     }
 
-    // Default deny all other collections and documents
     match /{document=**} {
       allow read, write: if false;
     }

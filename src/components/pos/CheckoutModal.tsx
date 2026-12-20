@@ -1,7 +1,8 @@
 'use client';
 
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { X, Banknote, CreditCard, Smartphone, CheckCircle2 } from 'lucide-react';
+import { usePos } from '@/lib/store';
 import type { PaymentMethod } from '@/types/pos';
 
 interface CheckoutModalProps {
@@ -13,7 +14,11 @@ interface CheckoutModalProps {
   onMemberNameInputChange: (name: string) => void;
   hasExistingMember: boolean;
   onClose: () => void;
-  onConfirmCheckout: (paymentMethod: PaymentMethod, cashReceived?: number) => Promise<void>;
+  onConfirmCheckout: (
+    paymentMethod: PaymentMethod,
+    cashReceived?: number,
+    paid?: boolean
+  ) => Promise<void>;
 }
 
 const CASH_PRESETS = [100, 500, 1000, 2000];
@@ -29,31 +34,47 @@ export function CheckoutModal({
   onClose,
   onConfirmCheckout,
 }: CheckoutModalProps) {
+  const { db } = usePos();
+  const enabled = db.settings.enabledPayments;
+
+  const availableMethods = useMemo(
+    () =>
+      [
+        { id: 'cash' as const, label: '現金付款', icon: Banknote, ok: enabled.cash },
+        { id: 'card' as const, label: '信用卡', icon: CreditCard, ok: enabled.card },
+        { id: 'line_pay' as const, label: 'LINE Pay', icon: Smartphone, ok: enabled.line_pay },
+      ].filter((m) => m.ok),
+    [enabled.card, enabled.cash, enabled.line_pay]
+  );
+
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>('cash');
   const [cashInput, setCashInput] = useState<string>(String(total));
   const [submitting, setSubmitting] = useState(false);
 
   useEffect(() => {
     if (open) {
-      setPaymentMethod('cash');
+      setPaymentMethod(availableMethods[0]?.id ?? 'cash');
       setCashInput(String(total));
       setSubmitting(false);
     }
-  }, [open, total]);
+  }, [availableMethods, open, total]);
 
   if (!open) return null;
 
   const cashReceivedNum = Number(cashInput) || 0;
   const changeDue = Math.max(0, cashReceivedNum - total);
-  const cashInsufficient = paymentMethod === 'cash' && cashReceivedNum < total;
+  const isPayAfter = db.settings.checkoutTiming === 'pay_after';
+  const cashInsufficient = !isPayAfter && paymentMethod === 'cash' && cashReceivedNum < total;
 
-  const handleSubmit = async () => {
-    if (cashInsufficient || submitting) return;
+  const handleSubmit = async (paidOverride?: boolean) => {
+    const finalPaid = paidOverride ?? !isPayAfter;
+    if ((finalPaid && paymentMethod === 'cash' && cashReceivedNum < total) || submitting) return;
     setSubmitting(true);
     try {
       await onConfirmCheckout(
         paymentMethod,
-        paymentMethod === 'cash' ? cashReceivedNum : undefined
+        finalPaid && paymentMethod === 'cash' ? cashReceivedNum : undefined,
+        finalPaid
       );
     } finally {
       setSubmitting(false);
@@ -71,10 +92,10 @@ export function CheckoutModal({
         <div className="px-6 py-5 bg-cream-100 border-b border-stone-200/70 flex items-center justify-between">
           <div>
             <h2 id="checkout-modal-title" className="text-xl font-bold text-espresso-900">
-              結帳收款
+              {isPayAfter ? '確認出單（餐後結帳）' : '結帳收款'}
             </h2>
             <p className="text-xs text-espresso-500 mt-0.5">
-              完成付款後將同步出單至廚房 KDS 並觸發 LINE 電子收據
+              出單後將即時同步至廚房 KDS 並觸發 LINE 電子收據
             </p>
           </div>
           <button
@@ -88,7 +109,6 @@ export function CheckoutModal({
         </div>
 
         <div className="p-6 space-y-5 max-h-[75dvh] overflow-y-auto">
-          {/* Amount Hero */}
           <div className="rounded-3xl bg-cream-100/90 p-5 flex items-center justify-between">
             <span className="text-sm font-semibold text-espresso-700">應收總金額</span>
             <span className="text-3xl font-extrabold text-amberwarm-700 tabular-nums">
@@ -96,15 +116,10 @@ export function CheckoutModal({
             </span>
           </div>
 
-          {/* Payment Method Selector */}
           <div className="space-y-2">
             <label className="block text-sm font-bold text-espresso-900">付款方式</label>
             <div className="grid grid-cols-3 gap-2.5">
-              {[
-                { id: 'cash' as const, label: '現金付款', icon: Banknote },
-                { id: 'card' as const, label: '信用卡', icon: CreditCard },
-                { id: 'line_pay' as const, label: 'LINE Pay', icon: Smartphone },
-              ].map((m) => {
+              {availableMethods.map((m) => {
                 const Icon = m.icon;
                 const active = paymentMethod === m.id;
                 return (
@@ -126,7 +141,6 @@ export function CheckoutModal({
             </div>
           </div>
 
-          {/* Cash Quick Entry & Change */}
           {paymentMethod === 'cash' && (
             <div className="rounded-3xl bg-cream-50 border border-stone-200/80 p-4 space-y-3">
               <div className="flex items-center justify-between gap-3">
@@ -165,7 +179,7 @@ export function CheckoutModal({
 
               <div className="pt-2 border-t border-stone-200 flex items-center justify-between">
                 <span className="text-sm font-semibold text-espresso-600">應找零金額</span>
-                {cashInsufficient ? (
+                {cashReceivedNum < total ? (
                   <span className="text-sm font-bold text-red-600 tabular-nums">
                     尚差 NT${total - cashReceivedNum}
                   </span>
@@ -178,14 +192,13 @@ export function CheckoutModal({
             </div>
           )}
 
-          {/* Optional LINE Member Binding */}
           <div className="rounded-3xl bg-cream-50 border border-stone-200/80 p-4 space-y-2.5">
             <div className="flex items-center justify-between">
               <span className="text-xs font-bold text-espresso-800">
-                LINE 會員集點與電子收據推播（選填）
+                會員集點與 LINE 電子收據（選填）
               </span>
               <span className="text-[11px] font-semibold text-amberwarm-700 tabular-nums">
-                本筆可累積 {Math.floor(total / 30)} 點
+                本筆可累積 {Math.floor(total / Math.max(1, db.settings.pointsEarnPerAmount))} 點
               </span>
             </div>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
@@ -212,21 +225,24 @@ export function CheckoutModal({
         </div>
 
         <div className="px-6 py-4 bg-cream-50 border-t border-stone-200/80 flex gap-3">
+          {isPayAfter && (
+            <button
+              type="button"
+              disabled={submitting}
+              onClick={() => handleSubmit(false)}
+              className="flex-1 min-h-[52px] px-4 rounded-2xl bg-espresso-900 text-white text-sm font-bold hover:bg-espresso-700 cursor-pointer"
+            >
+              先出餐（待餐後收款）
+            </button>
+          )}
           <button
             type="button"
-            onClick={onClose}
-            className="min-h-[52px] px-5 rounded-2xl bg-white border border-stone-200 text-sm font-bold text-espresso-700 hover:bg-cream-100 cursor-pointer"
-          >
-            返回修改
-          </button>
-          <button
-            type="button"
-            disabled={cashInsufficient || submitting}
-            onClick={handleSubmit}
+            disabled={(paymentMethod === 'cash' && cashReceivedNum < total) || submitting}
+            onClick={() => handleSubmit(true)}
             className="flex-1 min-h-[52px] px-5 rounded-2xl bg-amberwarm-600 text-white text-base font-bold hover:bg-amberwarm-700 disabled:opacity-45 flex items-center justify-center gap-2 cursor-pointer shadow-sm"
           >
             <CheckCircle2 className="w-5 h-5" />
-            <span>{submitting ? '出單同步中...' : '確認結帳並出單'}</span>
+            <span>{submitting ? '處理中...' : isPayAfter ? '立即收款並出單' : '確認結帳並出單'}</span>
           </button>
         </div>
       </div>

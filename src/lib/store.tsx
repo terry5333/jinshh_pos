@@ -20,26 +20,37 @@ import {
   buildLowStockFlexMessage,
   buildReceiptFlexMessage,
 } from './lineFlex';
-import { createInitialSeedState } from './seedData';
+import {
+  createInitialSeedState,
+  INITIAL_MODIFIER_TEMPLATES,
+  INITIAL_POINT_TRANSACTIONS,
+  INITIAL_SETTINGS,
+  INITIAL_TABLES,
+} from './seedData';
 import type {
   AuditAction,
   AuditLog,
+  Category,
+  DiningTable,
   DiscountConfig,
   Employee,
   EmployeeRole,
   HeldOrder,
   LineMessagePreview,
   Member,
+  ModifierGroup,
   Order,
   OrderItem,
   OrderStatus,
   OrderType,
   PaymentMethod,
+  PointTransaction,
   PosDatabaseState,
   Product,
+  StoreSettings,
 } from '@/types/pos';
 
-const STORAGE_KEY = 'warmpos_db_v1';
+const STORAGE_KEY = 'warmpos_db_v2';
 const SESSION_EMP_KEY = 'warmpos_active_employee_id';
 const CHANNEL_NAME = 'warmpos_realtime_sync_v1';
 
@@ -53,6 +64,7 @@ interface CheckoutPayload {
   pointsToRedeem: number;
   paymentMethod: PaymentMethod;
   cashReceived?: number;
+  paid?: boolean;
 }
 
 interface CheckoutResult {
@@ -77,6 +89,7 @@ interface PosContextValue {
     items: OrderItem[];
     memberPhone?: string;
     memberName?: string;
+    lineUserId?: string;
   }) => Promise<Order>;
   holdOrder: (payload: {
     label: string;
@@ -88,12 +101,64 @@ interface PosContextValue {
   }) => HeldOrder;
   deleteHeldOrder: (heldId: string) => void;
   updateOrderStatus: (orderId: string, status: OrderStatus) => void;
+  markOrderPaid: (
+    orderId: string,
+    paymentMethod: PaymentMethod,
+    cashReceived?: number
+  ) => void;
   voidOrder: (orderId: string, reason: string, manager: Employee) => void;
   updateProduct: (
     productId: string,
-    patch: Partial<Pick<Product, 'price' | 'stock' | 'safetyStock' | 'available'>>,
+    patch: Partial<
+      Pick<
+        Product,
+        | 'name'
+        | 'categoryId'
+        | 'description'
+        | 'price'
+        | 'stock'
+        | 'safetyStock'
+        | 'available'
+        | 'modifierGroupIds'
+        | 'modifiers'
+      >
+    >,
     manager: Employee,
     auditAction?: AuditAction
+  ) => void;
+  createProduct: (
+    input: {
+      name: string;
+      categoryId: string;
+      description?: string;
+      price: number;
+      stock: number;
+      safetyStock: number;
+      modifierGroupIds: string[];
+      available: boolean;
+    },
+    manager: Employee
+  ) => Product;
+  deleteProduct: (productId: string, manager: Employee) => void;
+  upsertCategory: (
+    input: { id?: string; name: string; sortOrder: number },
+    manager: Employee
+  ) => void;
+  deleteCategory: (categoryId: string, manager: Employee) => void;
+  upsertModifierGroup: (group: ModifierGroup, manager: Employee) => void;
+  deleteModifierGroup: (groupId: string, manager: Employee) => void;
+  upsertTable: (table: DiningTable, manager: Employee) => void;
+  deleteTable: (tableId: string, manager: Employee) => void;
+  updateSettings: (patch: Partial<StoreSettings>, manager: Employee) => void;
+  upsertMember: (
+    input: { id?: string; phone: string; name: string; lineUserId?: string },
+    manager?: Employee
+  ) => Member;
+  adjustMemberPoints: (
+    memberId: string,
+    delta: number,
+    reason: string,
+    manager: Employee
   ) => void;
   updateEmployeePattern: (
     employeeId: string,
@@ -105,6 +170,7 @@ interface PosContextValue {
     manager: Employee
   ) => void;
   lookupMemberByPhone: (phone: string) => Member | undefined;
+  resolveProductModifiers: (product: Product) => ModifierGroup[];
   triggerDailyReportLine: (manager: Employee) => Promise<LineMessagePreview>;
   triggerLowStockLine: (manager?: Employee) => Promise<LineMessagePreview | null>;
   resetDemoData: () => void;
@@ -135,10 +201,47 @@ function appendAudit(
   return [entry, ...logs].slice(0, 200);
 }
 
+function normalizePosState(raw: Partial<PosDatabaseState>): PosDatabaseState {
+  const seed = createInitialSeedState();
+  return {
+    employees: Array.isArray(raw.employees) ? raw.employees : seed.employees,
+    categories: Array.isArray(raw.categories) ? raw.categories : seed.categories,
+    modifierTemplates: Array.isArray(raw.modifierTemplates)
+      ? raw.modifierTemplates
+      : INITIAL_MODIFIER_TEMPLATES,
+    products: Array.isArray(raw.products) ? raw.products : seed.products,
+    tables: Array.isArray(raw.tables) ? raw.tables : INITIAL_TABLES,
+    settings: raw.settings
+      ? {
+          ...INITIAL_SETTINGS,
+          ...raw.settings,
+          enabledPayments: {
+            ...INITIAL_SETTINGS.enabledPayments,
+            ...(raw.settings.enabledPayments ?? {}),
+          },
+          quickNotes: Array.isArray(raw.settings.quickNotes)
+            ? raw.settings.quickNotes
+            : INITIAL_SETTINGS.quickNotes,
+        }
+      : INITIAL_SETTINGS,
+    orders: Array.isArray(raw.orders) ? raw.orders : seed.orders,
+    heldOrders: Array.isArray(raw.heldOrders) ? raw.heldOrders : [],
+    members: Array.isArray(raw.members) ? raw.members : seed.members,
+    pointTransactions: Array.isArray(raw.pointTransactions)
+      ? raw.pointTransactions
+      : INITIAL_POINT_TRANSACTIONS,
+    auditLogs: Array.isArray(raw.auditLogs) ? raw.auditLogs : seed.auditLogs,
+    linePreviews: Array.isArray(raw.linePreviews) ? raw.linePreviews : [],
+    orderSequence: typeof raw.orderSequence === 'number' ? raw.orderSequence : seed.orderSequence,
+  };
+}
+
 export function calculateOrderTotals(
   items: OrderItem[],
   discountConfig: DiscountConfig,
-  pointsToRedeem: number
+  pointsToRedeem: number,
+  earnPerAmount = 30,
+  redeemValue = 1
 ) {
   const subtotal = items.reduce((sum, item) => sum + item.lineTotal, 0);
   let discount = 0;
@@ -148,10 +251,14 @@ export function calculateOrderTotals(
     discount = Math.min(subtotal, Math.round(discountConfig.value));
   }
   const afterDiscount = Math.max(0, subtotal - discount);
-  const pointsUsed = Math.min(afterDiscount, Math.max(0, Math.floor(pointsToRedeem)));
-  const total = Math.max(0, afterDiscount - pointsUsed);
-  const pointsEarned = Math.floor(total / 30);
-  return { subtotal, discount, pointsUsed, total, pointsEarned };
+  const safeRedeemValue = Math.max(1, redeemValue);
+  const maxPointsUsable = Math.floor(afterDiscount / safeRedeemValue);
+  const pointsUsed = Math.min(maxPointsUsable, Math.max(0, Math.floor(pointsToRedeem)));
+  const pointsDiscountAmount = pointsUsed * safeRedeemValue;
+  const total = Math.max(0, afterDiscount - pointsDiscountAmount);
+  const safeEarnPer = Math.max(1, earnPerAmount);
+  const pointsEarned = Math.floor(total / safeEarnPer);
+  return { subtotal, discount, pointsUsed, pointsDiscountAmount, total, pointsEarned };
 }
 
 export function PosProvider({ children }: { children: React.ReactNode }) {
@@ -164,16 +271,13 @@ export function PosProvider({ children }: { children: React.ReactNode }) {
   const dbRef = useRef<PosDatabaseState>(db);
   dbRef.current = db;
 
-  // Load initial state from localStorage and sessionStorage
   useEffect(() => {
     try {
       const saved = window.localStorage.getItem(STORAGE_KEY);
       if (saved) {
-        const parsed = JSON.parse(saved) as PosDatabaseState;
-        if (parsed && Array.isArray(parsed.products) && Array.isArray(parsed.employees)) {
-          setDb(parsed);
-          dbRef.current = parsed;
-        }
+        const parsed = normalizePosState(JSON.parse(saved) as Partial<PosDatabaseState>);
+        setDb(parsed);
+        dbRef.current = parsed;
       } else {
         const seed = createInitialSeedState();
         window.localStorage.setItem(STORAGE_KEY, JSON.stringify(seed));
@@ -190,7 +294,6 @@ export function PosProvider({ children }: { children: React.ReactNode }) {
     }
   }, []);
 
-  // Cross-tab BroadcastChannel + storage event listener
   useEffect(() => {
     if (typeof window === 'undefined') return;
     if ('BroadcastChannel' in window) {
@@ -198,7 +301,7 @@ export function PosProvider({ children }: { children: React.ReactNode }) {
       channelRef.current = ch;
       ch.onmessage = (event) => {
         if (event.data?.type === 'STATE_UPDATE' && event.data.payload) {
-          setDb(event.data.payload as PosDatabaseState);
+          setDb(normalizePosState(event.data.payload as Partial<PosDatabaseState>));
         }
       };
     }
@@ -206,7 +309,7 @@ export function PosProvider({ children }: { children: React.ReactNode }) {
     const onStorage = (e: StorageEvent) => {
       if (e.key === STORAGE_KEY && e.newValue) {
         try {
-          setDb(JSON.parse(e.newValue) as PosDatabaseState);
+          setDb(normalizePosState(JSON.parse(e.newValue) as Partial<PosDatabaseState>));
         } catch {
           // ignore malformed external write
         }
@@ -220,14 +323,14 @@ export function PosProvider({ children }: { children: React.ReactNode }) {
     };
   }, []);
 
-  // Firebase Firestore live subscription when configured
   useEffect(() => {
     if (!isFirebaseConfigured()) return;
     const unsub = subscribePosStateRemote(
       (remoteState) => {
-        setDb(remoteState);
+        const normalized = normalizePosState(remoteState);
+        setDb(normalized);
         try {
-          window.localStorage.setItem(STORAGE_KEY, JSON.stringify(remoteState));
+          window.localStorage.setItem(STORAGE_KEY, JSON.stringify(normalized));
         } catch {
           // ignore quota error
         }
@@ -268,6 +371,17 @@ export function PosProvider({ children }: { children: React.ReactNode }) {
     () => db.products.filter((p) => p.available && p.stock <= p.safetyStock),
     [db.products]
   );
+
+  const resolveProductModifiers = useCallback((product: Product): ModifierGroup[] => {
+    if (Array.isArray(product.modifierGroupIds) && product.modifierGroupIds.length > 0) {
+      const map = new Map(dbRef.current.modifierTemplates.map((g) => [g.id, g]));
+      const resolved = product.modifierGroupIds
+        .map((id) => map.get(id))
+        .filter((g): g is ModifierGroup => Boolean(g));
+      if (resolved.length > 0) return resolved;
+    }
+    return product.modifiers || [];
+  }, []);
 
   const unlockWithPattern = useCallback(
     (pattern: string): Employee | null => {
@@ -361,9 +475,16 @@ export function PosProvider({ children }: { children: React.ReactNode }) {
       const actor =
         dbRef.current.employees.find((e) => e.id === currentEmployeeId) ??
         dbRef.current.employees[0];
+      const settings = dbRef.current.settings;
       const now = Date.now();
       const { subtotal, discount, pointsUsed, total, pointsEarned } =
-        calculateOrderTotals(payload.items, payload.discountConfig, payload.pointsToRedeem);
+        calculateOrderTotals(
+          payload.items,
+          payload.discountConfig,
+          payload.pointsToRedeem,
+          settings.pointsEarnPerAmount,
+          settings.pointsRedeemValue
+        );
 
       let createdOrder!: Order;
       let updatedMemberPoints: number | undefined;
@@ -385,6 +506,7 @@ export function PosProvider({ children }: { children: React.ReactNode }) {
         });
 
         let nextMembers = prev.members;
+        let nextPointTxs = prev.pointTransactions;
         let boundMember: Member | undefined;
         const phone = payload.memberPhone?.trim();
 
@@ -413,15 +535,41 @@ export function PosProvider({ children }: { children: React.ReactNode }) {
             updatedMemberPoints = newMember.points;
             nextMembers = [newMember, ...prev.members];
           }
+
+          const newTxs: PointTransaction[] = [];
+          if (pointsUsed > 0) {
+            newTxs.push({
+              id: makeId('ptx'),
+              memberId: boundMember.id,
+              delta: -pointsUsed,
+              balanceAfter: Math.max(0, (updatedMemberPoints ?? 0) - pointsEarned),
+              reason: `門市點數折抵 (#${seqStr})`,
+              orderNumber: seqStr,
+              createdAt: now,
+            });
+          }
+          if (pointsEarned > 0) {
+            newTxs.push({
+              id: makeId('ptx'),
+              memberId: boundMember.id,
+              delta: pointsEarned,
+              balanceAfter: updatedMemberPoints ?? 0,
+              reason: `門市消費集點 (#${seqStr})`,
+              orderNumber: seqStr,
+              createdAt: now + 1,
+            });
+          }
+          nextPointTxs = [...newTxs, ...nextPointTxs].slice(0, 500);
         }
 
+        const isPaid = payload.paid ?? true;
         createdOrder = {
           id: makeId('ord'),
           orderNumber: seqStr,
           type: payload.type,
           tableNo:
             payload.type === 'dine-in'
-              ? payload.tableNo || 'A1'
+              ? payload.tableNo || '1桌'
               : `外帶 #${seqStr}`,
           source: 'pos',
           items: payload.items,
@@ -432,12 +580,15 @@ export function PosProvider({ children }: { children: React.ReactNode }) {
           pointsEarned,
           total,
           paymentMethod: payload.paymentMethod,
-          cashReceived: payload.cashReceived,
+          cashReceived: isPaid ? payload.cashReceived : undefined,
           changeGiven:
-            payload.paymentMethod === 'cash' && typeof payload.cashReceived === 'number'
+            isPaid &&
+            payload.paymentMethod === 'cash' &&
+            typeof payload.cashReceived === 'number'
               ? Math.max(0, payload.cashReceived - total)
               : undefined,
           status: 'pending',
+          paid: isPaid,
           staffId: actor.id,
           staffName: actor.name,
           memberId: boundMember?.id,
@@ -451,21 +602,20 @@ export function PosProvider({ children }: { children: React.ReactNode }) {
           ...prev,
           products: nextProducts,
           members: nextMembers,
+          pointTransactions: nextPointTxs,
           orders: [createdOrder, ...prev.orders],
           orderSequence: prev.orderSequence + 1,
         };
       });
 
-      // Trigger LINE electronic receipt API (live or mock)
-      let receiptPreview: LineMessagePreview | null = null;
       const receiptFlex = buildReceiptFlexMessage(createdOrder, updatedMemberPoints);
-      receiptPreview = await postLineApi(
+      const receiptPreview = await postLineApi(
         '/api/line/send-receipt',
         {
           order: createdOrder,
           memberPointsTotal: updatedMemberPoints,
           lineUserId: createdOrder.memberPhone
-            ? `U_LINE_${createdOrder.memberPhone.slice(-4)}`
+            ? dbRef.current.members.find((m) => m.phone === createdOrder.memberPhone)?.lineUserId
             : undefined,
           flexPayload: receiptFlex,
         },
@@ -484,7 +634,6 @@ export function PosProvider({ children }: { children: React.ReactNode }) {
 
       const extraPreviews: LineMessagePreview[] = [receiptPreview];
 
-      // Auto-trigger low stock alert if any product newly dropped to/below safety threshold
       if (crossedLowStock.length > 0) {
         const lowFlex = buildLowStockFlexMessage(crossedLowStock);
         const lowPreview = await postLineApi(
@@ -538,16 +687,19 @@ export function PosProvider({ children }: { children: React.ReactNode }) {
       items: OrderItem[];
       memberPhone?: string;
       memberName?: string;
+      lineUserId?: string;
     }): Promise<Order> => {
       const now = Date.now();
+      const settings = dbRef.current.settings;
       const { subtotal, total, pointsEarned } = calculateOrderTotals(
         payload.items,
         { type: 'none', value: 0 },
-        0
+        0,
+        settings.pointsEarnPerAmount,
+        settings.pointsRedeemValue
       );
       let createdOrder!: Order;
 
-      // Call server API route for LIFF validation & logging
       try {
         await fetch('/api/liff/order', {
           method: 'POST',
@@ -555,7 +707,7 @@ export function PosProvider({ children }: { children: React.ReactNode }) {
           body: JSON.stringify(payload),
         });
       } catch {
-        // continue gracefully in offline demo mode
+        // continue gracefully
       }
 
       commitState((prev) => {
@@ -569,11 +721,59 @@ export function PosProvider({ children }: { children: React.ReactNode }) {
             : prod;
         });
 
+        let nextMembers = prev.members;
+        let nextPointTxs = prev.pointTransactions;
+        let boundMember: Member | undefined;
+        const phone = payload.memberPhone?.trim();
+
+        if (phone || payload.lineUserId) {
+          const existing = prev.members.find(
+            (m) =>
+              (phone && m.phone === phone) ||
+              (payload.lineUserId && m.lineUserId === payload.lineUserId)
+          );
+          if (existing) {
+            boundMember = {
+              ...existing,
+              lineUserId: payload.lineUserId || existing.lineUserId,
+              points: existing.points + pointsEarned,
+              totalSpent: existing.totalSpent + total,
+            };
+            nextMembers = prev.members.map((m) => (m.id === existing.id ? boundMember! : m));
+          } else if (phone) {
+            boundMember = {
+              id: makeId('mem'),
+              phone,
+              lineUserId: payload.lineUserId,
+              name: payload.memberName?.trim() || `LINE 會員`,
+              points: pointsEarned,
+              totalSpent: total,
+              createdAt: now,
+            };
+            nextMembers = [boundMember, ...prev.members];
+          }
+
+          if (boundMember && pointsEarned > 0) {
+            nextPointTxs = [
+              {
+                id: makeId('ptx'),
+                memberId: boundMember.id,
+                delta: pointsEarned,
+                balanceAfter: boundMember.points,
+                reason: `掃碼點餐集點 (#${seqStr})`,
+                orderNumber: seqStr,
+                createdAt: now,
+              },
+              ...nextPointTxs,
+            ].slice(0, 500);
+          }
+        }
+
         createdOrder = {
           id: makeId('ord-liff'),
           orderNumber: seqStr,
           type: payload.type,
-          tableNo: payload.type === 'dine-in' ? payload.tableNo : `LIFF 外帶 #${seqStr}`,
+          tableNo: payload.type === 'dine-in' ? payload.tableNo : `外帶 #${seqStr}`,
           source: 'liff',
           items: payload.items,
           subtotal,
@@ -583,10 +783,12 @@ export function PosProvider({ children }: { children: React.ReactNode }) {
           total,
           paymentMethod: 'line_pay',
           status: 'pending',
+          paid: settings.checkoutTiming === 'pay_first',
           staffId: 'liff-online',
-          staffName: 'LINE LIFF 線上點餐',
-          memberPhone: payload.memberPhone,
-          memberName: payload.memberName || 'LINE 顧客',
+          staffName: '掃碼線上點餐',
+          memberId: boundMember?.id,
+          memberPhone: boundMember?.phone || phone,
+          memberName: boundMember?.name || payload.memberName || 'LINE 顧客',
           createdAt: now,
           updatedAt: now,
         };
@@ -594,6 +796,8 @@ export function PosProvider({ children }: { children: React.ReactNode }) {
         return {
           ...prev,
           products: nextProducts,
+          members: nextMembers,
+          pointTransactions: nextPointTxs,
           orders: [createdOrder, ...prev.orders],
           orderSequence: prev.orderSequence + 1,
         };
@@ -618,7 +822,7 @@ export function PosProvider({ children }: { children: React.ReactNode }) {
         dbRef.current.employees[0];
       const held: HeldOrder = {
         id: makeId('hold'),
-        label: payload.label.trim() || (payload.type === 'dine-in' ? `桌號 ${payload.tableNo}` : '外帶暫存'),
+        label: payload.label.trim() || (payload.type === 'dine-in' ? payload.tableNo : '外帶暫存'),
         type: payload.type,
         tableNo: payload.tableNo,
         items: payload.items,
@@ -659,13 +863,36 @@ export function PosProvider({ children }: { children: React.ReactNode }) {
     [commitState]
   );
 
+  const markOrderPaid = useCallback(
+    (orderId: string, paymentMethod: PaymentMethod, cashReceived?: number) => {
+      commitState((prev) => ({
+        ...prev,
+        orders: prev.orders.map((ord) =>
+          ord.id === orderId
+            ? {
+                ...ord,
+                paid: true,
+                paymentMethod,
+                cashReceived,
+                changeGiven:
+                  paymentMethod === 'cash' && typeof cashReceived === 'number'
+                    ? Math.max(0, cashReceived - ord.total)
+                    : undefined,
+                updatedAt: Date.now(),
+              }
+            : ord
+        ),
+      }));
+    },
+    [commitState]
+  );
+
   const voidOrder = useCallback(
     (orderId: string, reason: string, manager: Employee) => {
       commitState((prev) => {
         const target = prev.orders.find((o) => o.id === orderId);
         if (!target || target.status === 'voided') return prev;
 
-        // Restore product stock
         const qtyMap = new Map<string, number>();
         for (const item of target.items) {
           qtyMap.set(item.productId, (qtyMap.get(item.productId) ?? 0) + item.quantity);
@@ -709,29 +936,37 @@ export function PosProvider({ children }: { children: React.ReactNode }) {
   const updateProduct = useCallback(
     (
       productId: string,
-      patch: Partial<Pick<Product, 'price' | 'stock' | 'safetyStock' | 'available'>>,
+      patch: Partial<
+        Pick<
+          Product,
+          | 'name'
+          | 'categoryId'
+          | 'description'
+          | 'price'
+          | 'stock'
+          | 'safetyStock'
+          | 'available'
+          | 'modifierGroupIds'
+          | 'modifiers'
+        >
+      >,
       manager: Employee,
       auditAction: AuditAction = 'UPDATE_PRODUCT'
     ) => {
       commitState((prev) => {
         const target = prev.products.find((p) => p.id === productId);
         if (!target) return prev;
-        const nextProducts = prev.products.map((p) =>
-          p.id === productId ? { ...p, ...patch } : p
-        );
-        const changes: string[] = [];
-        if (typeof patch.price === 'number' && patch.price !== target.price) {
-          changes.push(`價格 NT$${target.price}→NT$${patch.price}`);
-        }
-        if (typeof patch.stock === 'number' && patch.stock !== target.stock) {
-          changes.push(`庫存 ${target.stock}→${patch.stock}`);
-        }
-        if (typeof patch.safetyStock === 'number' && patch.safetyStock !== target.safetyStock) {
-          changes.push(`安全庫存 ${target.safetyStock}→${patch.safetyStock}`);
-        }
-        if (typeof patch.available === 'boolean' && patch.available !== target.available) {
-          changes.push(patch.available ? '上架' : '停售');
-        }
+        const nextProducts = prev.products.map((p) => {
+          if (p.id !== productId) return p;
+          const merged = { ...p, ...patch };
+          if (patch.modifierGroupIds) {
+            const tplMap = new Map(prev.modifierTemplates.map((g) => [g.id, g]));
+            merged.modifiers = patch.modifierGroupIds
+              .map((id) => tplMap.get(id))
+              .filter((g): g is ModifierGroup => Boolean(g));
+          }
+          return merged;
+        });
         return {
           ...prev,
           products: nextProducts,
@@ -740,7 +975,317 @@ export function PosProvider({ children }: { children: React.ReactNode }) {
             manager,
             auditAction,
             productId,
-            `調整商品「${target.name}」：${changes.join('、') || '狀態更新'}`
+            `更新商品「${patch.name || target.name}」`
+          ),
+        };
+      });
+    },
+    [commitState]
+  );
+
+  const createProduct = useCallback(
+    (
+      input: {
+        name: string;
+        categoryId: string;
+        description?: string;
+        price: number;
+        stock: number;
+        safetyStock: number;
+        modifierGroupIds: string[];
+        available: boolean;
+      },
+      manager: Employee
+    ): Product => {
+      const tplMap = new Map(dbRef.current.modifierTemplates.map((g) => [g.id, g]));
+      const resolvedMods = input.modifierGroupIds
+        .map((id) => tplMap.get(id))
+        .filter((g): g is ModifierGroup => Boolean(g));
+
+      const created: Product = {
+        id: makeId('prd'),
+        name: input.name.trim(),
+        categoryId: input.categoryId,
+        description: input.description?.trim() || undefined,
+        price: Math.max(0, input.price),
+        stock: Math.max(0, input.stock),
+        safetyStock: Math.max(0, input.safetyStock),
+        modifierGroupIds: input.modifierGroupIds,
+        modifiers: resolvedMods,
+        available: input.available,
+      };
+      commitState((prev) => ({
+        ...prev,
+        products: [...prev.products, created],
+        auditLogs: appendAudit(
+          prev.auditLogs,
+          manager,
+          'CREATE_PRODUCT',
+          created.id,
+          `新增菜單品項「${created.name}」 NT$${created.price}`
+        ),
+      }));
+      return created;
+    },
+    [commitState]
+  );
+
+  const deleteProduct = useCallback(
+    (productId: string, manager: Employee) => {
+      commitState((prev) => {
+        const target = prev.products.find((p) => p.id === productId);
+        return {
+          ...prev,
+          products: prev.products.filter((p) => p.id !== productId),
+          auditLogs: appendAudit(
+            prev.auditLogs,
+            manager,
+            'DELETE_PRODUCT',
+            productId,
+            `刪除菜單品項「${target?.name || productId}」`
+          ),
+        };
+      });
+    },
+    [commitState]
+  );
+
+  const upsertCategory = useCallback(
+    (input: { id?: string; name: string; sortOrder: number }, manager: Employee) => {
+      commitState((prev) => {
+        const exists = input.id && prev.categories.some((c) => c.id === input.id);
+        const nextCats: Category[] = exists
+          ? prev.categories.map((c) =>
+              c.id === input.id ? { ...c, name: input.name.trim(), sortOrder: input.sortOrder } : c
+            )
+          : [
+              ...prev.categories,
+              { id: makeId('cat'), name: input.name.trim(), sortOrder: input.sortOrder },
+            ];
+        return {
+          ...prev,
+          categories: nextCats,
+          auditLogs: appendAudit(
+            prev.auditLogs,
+            manager,
+            'UPDATE_CATEGORY',
+            input.id || 'new',
+            `${exists ? '更新' : '新增'}分類「${input.name.trim()}」`
+          ),
+        };
+      });
+    },
+    [commitState]
+  );
+
+  const deleteCategory = useCallback(
+    (categoryId: string, manager: Employee) => {
+      commitState((prev) => ({
+        ...prev,
+        categories: prev.categories.filter((c) => c.id !== categoryId),
+        auditLogs: appendAudit(
+          prev.auditLogs,
+          manager,
+          'UPDATE_CATEGORY',
+          categoryId,
+          `刪除分類 ${categoryId}`
+        ),
+      }));
+    },
+    [commitState]
+  );
+
+  const upsertModifierGroup = useCallback(
+    (group: ModifierGroup, manager: Employee) => {
+      commitState((prev) => {
+        const exists = prev.modifierTemplates.some((g) => g.id === group.id);
+        const nextTemplates = exists
+          ? prev.modifierTemplates.map((g) => (g.id === group.id ? group : g))
+          : [...prev.modifierTemplates, { ...group, id: group.id || makeId('mod') }];
+        const tplMap = new Map(nextTemplates.map((g) => [g.id, g]));
+        const nextProducts = prev.products.map((p) =>
+          p.modifierGroupIds?.includes(group.id)
+            ? {
+                ...p,
+                modifiers: p.modifierGroupIds
+                  .map((id) => tplMap.get(id))
+                  .filter((g): g is ModifierGroup => Boolean(g)),
+              }
+            : p
+        );
+        return {
+          ...prev,
+          modifierTemplates: nextTemplates,
+          products: nextProducts,
+          auditLogs: appendAudit(
+            prev.auditLogs,
+            manager,
+            'UPDATE_MODIFIER',
+            group.id,
+            `${exists ? '更新' : '新增'}附加選項群組「${group.name}」`
+          ),
+        };
+      });
+    },
+    [commitState]
+  );
+
+  const deleteModifierGroup = useCallback(
+    (groupId: string, manager: Employee) => {
+      commitState((prev) => ({
+        ...prev,
+        modifierTemplates: prev.modifierTemplates.filter((g) => g.id !== groupId),
+        products: prev.products.map((p) => ({
+          ...p,
+          modifierGroupIds: p.modifierGroupIds?.filter((id) => id !== groupId),
+          modifiers: p.modifiers.filter((g) => g.id !== groupId),
+        })),
+        auditLogs: appendAudit(
+          prev.auditLogs,
+          manager,
+          'UPDATE_MODIFIER',
+          groupId,
+          `刪除附加選項群組 ${groupId}`
+        ),
+      }));
+    },
+    [commitState]
+  );
+
+  const upsertTable = useCallback(
+    (table: DiningTable, manager: Employee) => {
+      commitState((prev) => {
+        const exists = prev.tables.some((t) => t.id === table.id);
+        const nextTables = exists
+          ? prev.tables.map((t) => (t.id === table.id ? table : t))
+          : [...prev.tables, { ...table, id: table.id || makeId('tbl') }];
+        return {
+          ...prev,
+          tables: nextTables,
+          auditLogs: appendAudit(
+            prev.auditLogs,
+            manager,
+            'UPDATE_SETTINGS',
+            table.id,
+            `${exists ? '更新' : '新增'}桌位「${table.name}」`
+          ),
+        };
+      });
+    },
+    [commitState]
+  );
+
+  const deleteTable = useCallback(
+    (tableId: string, manager: Employee) => {
+      commitState((prev) => ({
+        ...prev,
+        tables: prev.tables.filter((t) => t.id !== tableId),
+        auditLogs: appendAudit(
+          prev.auditLogs,
+          manager,
+          'UPDATE_SETTINGS',
+          tableId,
+          `移除桌位 ${tableId}`
+        ),
+      }));
+    },
+    [commitState]
+  );
+
+  const updateSettings = useCallback(
+    (patch: Partial<StoreSettings>, manager: Employee) => {
+      commitState((prev) => ({
+        ...prev,
+        settings: { ...prev.settings, ...patch },
+        auditLogs: appendAudit(
+          prev.auditLogs,
+          manager,
+          'UPDATE_SETTINGS',
+          'store_settings',
+          `更新門市設定（${Object.keys(patch).join(', ')}）`
+        ),
+      }));
+    },
+    [commitState]
+  );
+
+  const upsertMember = useCallback(
+    (
+      input: { id?: string; phone: string; name: string; lineUserId?: string },
+      manager?: Employee
+    ): Member => {
+      let saved!: Member;
+      commitState((prev) => {
+        const existing = prev.members.find(
+          (m) => (input.id && m.id === input.id) || m.phone === input.phone.trim()
+        );
+        if (existing) {
+          saved = {
+            ...existing,
+            phone: input.phone.trim(),
+            name: input.name.trim() || existing.name,
+            lineUserId: input.lineUserId ?? existing.lineUserId,
+          };
+          return {
+            ...prev,
+            members: prev.members.map((m) => (m.id === existing.id ? saved : m)),
+          };
+        }
+        saved = {
+          id: makeId('mem'),
+          phone: input.phone.trim(),
+          name: input.name.trim() || `會員 ${input.phone.slice(-4)}`,
+          lineUserId: input.lineUserId,
+          points: 0,
+          totalSpent: 0,
+          createdAt: Date.now(),
+        };
+        return {
+          ...prev,
+          members: [saved, ...prev.members],
+          auditLogs: manager
+            ? appendAudit(
+                prev.auditLogs,
+                manager,
+                'UPDATE_MEMBER_POINTS',
+                saved.id,
+                `建立會員「${saved.name}」(${saved.phone})`
+              )
+            : prev.auditLogs,
+        };
+      });
+      return saved;
+    },
+    [commitState]
+  );
+
+  const adjustMemberPoints = useCallback(
+    (memberId: string, delta: number, reason: string, manager: Employee) => {
+      commitState((prev) => {
+        const target = prev.members.find((m) => m.id === memberId);
+        if (!target) return prev;
+        const nextBalance = Math.max(0, target.points + delta);
+        const actualDelta = nextBalance - target.points;
+        const tx: PointTransaction = {
+          id: makeId('ptx'),
+          memberId,
+          delta: actualDelta,
+          balanceAfter: nextBalance,
+          reason: reason.trim() || '店長手動調整點數',
+          createdAt: Date.now(),
+        };
+        return {
+          ...prev,
+          members: prev.members.map((m) =>
+            m.id === memberId ? { ...m, points: nextBalance } : m
+          ),
+          pointTransactions: [tx, ...prev.pointTransactions].slice(0, 500),
+          auditLogs: appendAudit(
+            prev.auditLogs,
+            manager,
+            'UPDATE_MEMBER_POINTS',
+            memberId,
+            `調整會員「${target.name}」點數 ${actualDelta >= 0 ? `+${actualDelta}` : actualDelta}（原因：${tx.reason}）`
           ),
         };
       });
@@ -948,11 +1493,24 @@ export function PosProvider({ children }: { children: React.ReactNode }) {
     holdOrder,
     deleteHeldOrder,
     updateOrderStatus,
+    markOrderPaid,
     voidOrder,
     updateProduct,
+    createProduct,
+    deleteProduct,
+    upsertCategory,
+    deleteCategory,
+    upsertModifierGroup,
+    deleteModifierGroup,
+    upsertTable,
+    deleteTable,
+    updateSettings,
+    upsertMember,
+    adjustMemberPoints,
     updateEmployeePattern,
     createEmployee,
     lookupMemberByPhone,
+    resolveProductModifiers,
     triggerDailyReportLine,
     triggerLowStockLine,
     resetDemoData,
