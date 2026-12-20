@@ -33,6 +33,9 @@ import { CartPanel } from '@/components/pos/CartPanel';
 import { HeldOrdersDrawer } from '@/components/pos/HeldOrdersDrawer';
 import { CheckoutModal } from '@/components/pos/CheckoutModal';
 import { ReceiptModal } from '@/components/pos/ReceiptModal';
+import { IncomingOrderAlert } from '@/components/pos/IncomingOrderAlert';
+import { SettleOrdersDialog } from '@/components/pos/SettleOrdersDialog';
+import { printToIp } from '@/services/ipPrinter';
 import { triggerCashDrawerPulse } from '@/services/hardwareService';
 import type {
   DiscountConfig,
@@ -46,7 +49,7 @@ import type {
 } from '@/types/pos';
 
 type WorkspaceMode = 'tables' | 'pos' | 'orders' | 'reports';
-type OrderFilter = 'all' | 'line' | 'takeout_pos' | 'unpaid' | 'completed' | 'voided';
+type OrderFilter = 'all' | 'line' | 'dine_in' | 'phone' | 'takeout_pos' | 'unpaid' | 'completed' | 'voided';
 
 const PAYMENT_LABEL: Record<PaymentMethod, string> = {
   cash: '現金',
@@ -86,6 +89,9 @@ export function StorePosWorkspace() {
     [db.tables]
   );
   const [orderType, setOrderType] = useState<OrderType>('dine-in');
+  const [phoneMode, setPhoneMode] = useState(false);
+  const [callerName, setCallerName] = useState('');
+  const [callerPhone, setCallerPhone] = useState('');
   const [tableNo, setTableNo] = useState<string>('1桌');
 
   const [cartItems, setCartItems] = useState<OrderItem[]>([]);
@@ -102,6 +108,7 @@ export function StorePosWorkspace() {
   const [modifierProduct, setModifierProduct] = useState<Product | null>(null);
   const [heldDrawerOpen, setHeldDrawerOpen] = useState(false);
   const [checkoutOpen, setCheckoutOpen] = useState(false);
+  const [settleIds, setSettleIds] = useState<string[]>([]);
   const [completedReceipt, setCompletedReceipt] = useState<{
     order: Order;
     linePreview: LineMessagePreview | null;
@@ -112,6 +119,21 @@ export function StorePosWorkspace() {
   const showToast = (msg: string) => {
     setToastMsg(msg);
     window.setTimeout(() => setToastMsg(null), 3200);
+  };
+
+  const printOrder = async (order: Order) => {
+    if (!db.settings.printerIp) { showToast('請先在設定中填寫出單機 IP'); return; }
+    try {
+      await printToIp(db.settings.printerIp, db.settings.printerPort || 9100, db.settings.storeName, order);
+      showToast(`單號 #${order.orderNumber} 已送至出單機`);
+    } catch (error) { showToast(error instanceof Error ? error.message : '出單失敗'); }
+  };
+
+  const acceptOrder = (id: string) => {
+    const order = db.orders.find((o) => o.id === id && o.status === 'pending');
+    if (!order) return;
+    updateOrderStatus(id, 'preparing');
+    if (db.settings.printerIp) void printOrder(order);
   };
 
   const actorForActions = currentEmployee ??
@@ -178,19 +200,21 @@ export function StorePosWorkspace() {
   const currentSelectionOrders = useMemo(() => {
     return db.orders.filter((o) => {
       if (o.status === 'voided') return false;
-      if (orderType === 'takeout') return o.type === 'takeout' && o.status !== 'completed';
+      if (orderType === 'takeout') return o.type === 'takeout' && (o.source === 'phone') === phoneMode && o.status !== 'completed';
       return (
         o.type === 'dine-in' &&
         o.tableNo === tableNo &&
         (o.status !== 'completed' || o.paid === false)
       );
     });
-  }, [db.orders, orderType, tableNo]);
+  }, [db.orders, orderType, tableNo, phoneMode]);
 
   const filteredOrdersList = useMemo(() => {
     return db.orders.filter((o) => {
-      if (orderFilter === 'line') return o.source === 'liff';
-      if (orderFilter === 'takeout_pos') return o.type === 'takeout' && o.source !== 'liff';
+      if (orderFilter === 'line') return o.source === 'liff' && o.type === 'takeout';
+      if (orderFilter === 'dine_in') return o.type === 'dine-in';
+      if (orderFilter === 'phone') return o.source === 'phone';
+      if (orderFilter === 'takeout_pos') return o.type === 'takeout' && o.source !== 'liff' && o.source !== 'phone';
       if (orderFilter === 'unpaid') return o.status !== 'voided' && o.paid === false;
       if (orderFilter === 'completed') return o.status === 'completed';
       if (orderFilter === 'voided') return o.status === 'voided';
@@ -283,12 +307,14 @@ export function StorePosWorkspace() {
   };
 
   const handleSelectTable = (name: string) => {
+    setPhoneMode(false);
     setOrderType('dine-in');
     setTableNo(name);
     setWorkspaceMode('pos');
   };
 
   const handleSelectTakeout = () => {
+    setPhoneMode(false);
     setOrderType('takeout');
     setWorkspaceMode('pos');
   };
@@ -384,6 +410,9 @@ export function StorePosWorkspace() {
       paymentMethod,
       cashReceived,
       paid,
+      source: phoneMode ? 'phone' : 'pos',
+      customerName: phoneMode ? callerName.trim() : undefined,
+      customerPhone: phoneMode ? callerPhone.trim() : undefined,
     });
 
     if (paid && paymentMethod === 'cash' && db.settings.cashDrawerEnabled) {
@@ -392,6 +421,7 @@ export function StorePosWorkspace() {
 
     setCheckoutOpen(false);
     resetCart();
+    if (phoneMode) { setCallerName(''); setCallerPhone(''); }
     setCompletedReceipt({
       order: result.order,
       linePreview: result.linePreview,
@@ -408,14 +438,7 @@ export function StorePosWorkspace() {
   const handleSettleTableOrders = () => {
     const unpaid = currentSelectionOrders.filter((o) => o.paid === false);
     if (unpaid.length === 0) return;
-    for (const o of unpaid) {
-      markOrderPaid(o.id, 'cash', o.total);
-    }
-    const sum = unpaid.reduce((s, o) => s + o.total, 0);
-    if (db.settings.cashDrawerEnabled) {
-      void triggerCashDrawerPulse().catch(() => undefined);
-    }
-    showToast(`已完成 ${tableNo} 共 ${unpaid.length} 筆結帳收款 NT$${sum}`);
+    setSettleIds(unpaid.map((o) => o.id));
   };
 
   if (!hydrated) {
@@ -537,6 +560,7 @@ export function StorePosWorkspace() {
             <button
               type="button"
               onClick={() => {
+                setPhoneMode(false);
                 setOrderType('dine-in');
                 if (!tableNo || tableNo === '外帶自取') {
                   setTableNo(activeTables[0]?.name || '1桌');
@@ -566,11 +590,16 @@ export function StorePosWorkspace() {
               <span>現場外帶</span>
             </button>
 
+            <button type="button" onClick={() => { setPhoneMode(true); setOrderType('takeout'); setWorkspaceMode('pos'); }}
+              className={`min-h-[44px] px-4 rounded-2xl text-sm font-bold ${workspaceMode === 'pos' && phoneMode ? 'bg-espresso-900 text-white' : 'bg-cream-100 text-espresso-800'}`}>
+              ☎ 電話點餐
+            </button>
+
             <button
               type="button"
               onClick={() => {
                 setWorkspaceMode('orders');
-                if (pendingLineCount > 0) setOrderFilter('line');
+                setOrderFilter('all');
               }}
               className={`min-h-[44px] px-4 rounded-2xl text-xs sm:text-sm font-bold flex items-center gap-1.5 transition-all cursor-pointer ${
                 workspaceMode === 'orders'
@@ -579,7 +608,7 @@ export function StorePosWorkspace() {
               }`}
             >
               <ReceiptText className="w-4 h-4" />
-              <span>外帶 &amp; LINE 訂單</span>
+              <span>訂單接單中心</span>
               {pendingLineCount > 0 && (
                 <span className="px-1.5 py-0.5 rounded-full bg-[#06C755] text-white text-[10px] font-extrabold tabular-nums">
                   LINE {pendingLineCount}
@@ -637,6 +666,8 @@ export function StorePosWorkspace() {
           </div>
         </div>
       </div>
+
+      <IncomingOrderAlert orders={db.orders} onAccept={acceptOrder} />
 
       {/* MODE 1: INTERACTIVE FLOORPLAN TABLE MAP */}
       {workspaceMode === 'tables' && (
@@ -715,6 +746,13 @@ export function StorePosWorkspace() {
         <main className="flex-1 max-w-[1600px] w-full mx-auto p-3 sm:p-5 grid grid-cols-1 lg:grid-cols-12 gap-4 lg:gap-5 lg:h-[calc(100dvh-195px)]">
           {/* Left Menu Area */}
           <section aria-label="商品目錄" className="lg:col-span-8 flex flex-col min-h-0 gap-3.5">
+            {phoneMode && <div className="rounded-2xl bg-white border border-stone-200 p-4 space-y-2">
+              <h2 className="font-bold">電話點餐</h2>
+              <div className="grid grid-cols-2 gap-2">
+                <input value={callerName} onChange={(e) => setCallerName(e.target.value)} placeholder="取餐稱呼" className="rounded-xl border p-2 text-sm" />
+                <input type="tel" value={callerPhone} onChange={(e) => setCallerPhone(e.target.value)} placeholder="聯絡電話" className="rounded-xl border p-2 text-sm" />
+              </div>
+            </div>}
             {currentSelectionOrders.length > 0 && (
               <div className="rounded-2xl bg-amberwarm-50 border border-amberwarm-200 px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
                 <div className="flex items-center gap-2 text-espresso-800 font-semibold">
@@ -940,7 +978,10 @@ export function StorePosWorkspace() {
               onClearCart={resetCart}
               onHoldOrder={handleHoldOrder}
               onOpenHeldDrawer={() => setHeldDrawerOpen(true)}
-              onOpenCheckout={() => setCheckoutOpen(true)}
+              onOpenCheckout={() => {
+                if (phoneMode && (!callerName.trim() || !callerPhone.trim())) { showToast('請填寫電話訂單的取餐稱呼與聯絡電話'); return; }
+                setCheckoutOpen(true);
+              }}
             />
           </section>
         </main>
@@ -962,11 +1003,13 @@ export function StorePosWorkspace() {
                 { id: 'all' as const, label: `全部 (${db.orders.length})` },
                 {
                   id: 'line' as const,
-                  label: `LINE 訂單 (${db.orders.filter((o) => o.source === 'liff').length})`,
+                  label: `LINE 外帶 (${db.orders.filter((o) => o.source === 'liff' && o.type === 'takeout').length})`,
                 },
+                { id: 'dine_in' as const, label: `內用 (${db.orders.filter((o) => o.type === 'dine-in').length})` },
+                { id: 'phone' as const, label: `電話 (${db.orders.filter((o) => o.source === 'phone').length})` },
                 {
                   id: 'takeout_pos' as const,
-                  label: `現場外帶 (${db.orders.filter((o) => o.type === 'takeout' && o.source !== 'liff').length})`,
+                  label: `現場外帶 (${db.orders.filter((o) => o.type === 'takeout' && o.source !== 'liff' && o.source !== 'phone').length})`,
                 },
                 {
                   id: 'unpaid' as const,
@@ -1024,6 +1067,7 @@ export function StorePosWorkspace() {
                           {ord.type === 'dine-in' ? 'LINE 桌邊掃碼' : 'LINE 外帶'}
                         </span>
                       )}
+                      {ord.source === 'phone' && <span className="text-xs font-bold text-amber-700">電話訂單</span>}
                       {ord.paid === false && ord.status !== 'voided' && (
                         <span className="px-2 py-0.5 rounded-full bg-red-100 text-red-700 text-[11px] font-bold">
                           待櫃檯收款
@@ -1058,6 +1102,7 @@ export function StorePosWorkspace() {
                       {ord.memberPhone ? ` (${ord.memberPhone})` : ''}
                     </div>
                   )}
+                  {ord.source === 'phone' && <div className="text-sm font-semibold">取餐聯絡：{ord.customerName} · {ord.customerPhone}</div>}
 
                   <div className="rounded-2xl bg-cream-50 p-3 space-y-1.5 text-xs">
                     {ord.items.map((item) => (
@@ -1097,7 +1142,7 @@ export function StorePosWorkspace() {
                   {ord.status === 'pending' && (
                     <button
                       type="button"
-                      onClick={() => updateOrderStatus(ord.id, 'preparing')}
+                      onClick={() => acceptOrder(ord.id)}
                       className="flex-1 min-h-[42px] px-3 rounded-2xl bg-amberwarm-600 text-white text-xs font-bold hover:bg-amberwarm-700 flex items-center justify-center gap-1 cursor-pointer"
                     >
                       <Flame className="w-3.5 h-3.5" />
@@ -1118,11 +1163,7 @@ export function StorePosWorkspace() {
                     <button
                       type="button"
                       onClick={() => {
-                        markOrderPaid(ord.id, 'cash', ord.total);
-                        if (db.settings.cashDrawerEnabled) {
-                          void triggerCashDrawerPulse().catch(() => undefined);
-                        }
-                        showToast(`單號 #${ord.orderNumber} 已完成收款 NT$${ord.total}`);
+                        setSettleIds([ord.id]);
                       }}
                       className="flex-1 min-h-[42px] px-3 rounded-2xl bg-espresso-900 text-white text-xs font-bold hover:bg-espresso-700 flex items-center justify-center gap-1 cursor-pointer"
                     >
@@ -1130,6 +1171,11 @@ export function StorePosWorkspace() {
                       完成收款
                     </button>
                   )}
+                  <button
+                    type="button" onClick={() => void printOrder(ord)}
+                    className="min-h-[42px] px-3 rounded-2xl bg-cream-100 text-espresso-800 text-xs font-bold flex items-center gap-1">
+                    <Printer size={15} /> IP 補印
+                  </button>
                   <button
                     type="button"
                     onClick={() =>
@@ -1314,8 +1360,16 @@ export function StorePosWorkspace() {
         onDelete={deleteHeldOrder}
       />
 
+      {settleIds.length > 0 && <SettleOrdersDialog orders={db.orders.filter((o) => settleIds.includes(o.id) && o.paid === false)}
+        onClose={() => setSettleIds([])} onConfirm={(method, member) => {
+          const orders = db.orders.filter((o) => settleIds.includes(o.id) && o.paid === false);
+          for (const order of orders) markOrderPaid(order.id, method, method === 'cash' ? order.total : undefined, member);
+          if (method === 'cash' && db.settings.cashDrawerEnabled) void triggerCashDrawerPulse().catch(() => undefined);
+          setSettleIds([]); showToast(`已完成 ${orders.length} 筆收款`);
+        }} />}
       <CheckoutModal
         open={checkoutOpen}
+        phoneOrder={phoneMode}
         total={total}
         memberPhone={memberPhone}
         onMemberPhoneChange={handleMemberPhoneChange}

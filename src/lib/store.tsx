@@ -79,6 +79,9 @@ interface CheckoutPayload {
   paymentMethod: PaymentMethod;
   cashReceived?: number;
   paid?: boolean;
+  source?: 'pos' | 'phone';
+  customerName?: string;
+  customerPhone?: string;
 }
 
 interface CheckoutResult {
@@ -176,7 +179,8 @@ interface PosContextValue {
   markOrderPaid: (
     orderId: string,
     paymentMethod: PaymentMethod,
-    cashReceived?: number
+    cashReceived?: number,
+    membership?: { phone: string; name?: string }
   ) => void;
   voidOrder: (orderId: string, reason: string, manager: Employee) => void;
   updateProduct: (
@@ -1220,7 +1224,9 @@ export function PosProvider({ children }: { children: React.ReactNode }) {
             payload.type === 'dine-in'
               ? payload.tableNo || '1桌'
               : `外帶 #${seqStr}`,
-          source: 'pos',
+          source: payload.source || 'pos',
+          customerName: payload.customerName,
+          customerPhone: payload.customerPhone,
           items: payload.items,
           subtotal,
           discount,
@@ -1636,13 +1642,37 @@ export function PosProvider({ children }: { children: React.ReactNode }) {
   );
 
   const markOrderPaid = useCallback(
-    (orderId: string, paymentMethod: PaymentMethod, cashReceived?: number) => {
-      commitState((prev) => ({
-        ...prev,
+    (orderId: string, paymentMethod: PaymentMethod, cashReceived?: number, membership?: { phone: string; name?: string }) => {
+      commitState((prev) => {
+        const order = prev.orders.find((o) => o.id === orderId);
+        if (!order || order.paid === true) return prev;
+        let members = prev.members;
+        let transactions = prev.pointTransactions;
+        let member = order.memberId ? members.find((m) => m.id === order.memberId) : undefined;
+        let earned = order.pointsEarned;
+        const phone = membership?.phone.trim();
+        if (!member && phone) {
+          earned = Math.floor(order.total / Math.max(1, prev.settings.pointsEarnPerAmount));
+          const existing = members.find((m) => m.phone === phone);
+          member = existing ? { ...existing, points: existing.points + earned, totalSpent: existing.totalSpent + order.total } : {
+            id: makeId('mem'), phone, name: membership?.name?.trim() || `會員 ${phone.slice(-4)}`,
+            points: earned, totalSpent: order.total, createdAt: Date.now(),
+            vouchers: (prev.settings.voucherTemplates ?? []).filter((t) => t.active && t.autoGrantOnRegister).map((t) => buildVoucherFromTemplate(t)),
+          };
+          members = existing ? members.map((m) => m.id === existing.id ? member! : m) : [member, ...members];
+          if (earned > 0) transactions = [{ id: makeId('ptx'), memberId: member.id, delta: earned,
+            balanceAfter: member.points, reason: `門市結帳集點 (#${order.orderNumber})`, orderNumber: order.orderNumber, createdAt: Date.now() }, ...transactions];
+        }
+        return {
+        ...prev, members, pointTransactions: transactions,
         orders: prev.orders.map((ord) =>
           ord.id === orderId
             ? {
                 ...ord,
+                memberId: member?.id || ord.memberId,
+                memberName: member?.name || ord.memberName,
+                memberPhone: member?.phone || ord.memberPhone,
+                pointsEarned: earned,
                 paid: true,
                 paymentMethod,
                 cashReceived,
@@ -1654,7 +1684,7 @@ export function PosProvider({ children }: { children: React.ReactNode }) {
               }
             : ord
         ),
-      }));
+      }; });
     },
     [commitState]
   );

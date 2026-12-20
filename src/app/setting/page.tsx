@@ -21,6 +21,7 @@ import { TopNav } from '@/components/common/TopNav';
 import { AuthModal } from '@/components/auth/AuthModal';
 import { PatternLock } from '@/components/auth/PatternLock';
 import { QrCodeCard } from '@/components/common/QrCodeCard';
+import { printToIp } from '@/services/ipPrinter';
 import { TableQrDialog } from '@/components/setting/TableQrDialog';
 import { LineFlexPreviewCard } from '@/components/line/LineFlexPreviewCard';
 import { MenuManagerPanel } from '@/components/setting/MenuManagerPanel';
@@ -499,6 +500,20 @@ export default function SettingPage() {
                     />
                   </label>
 
+                  <div className="p-3.5 rounded-2xl bg-cream-50 border border-stone-200 space-y-2">
+                    <div className="font-bold text-sm">IP 網路出單機（RAW TCP）</div>
+                    <div className="flex flex-wrap gap-2">
+                      <input aria-label="出單機 IP" placeholder="192.168.1.100" value={db.settings.printerIp || ''}
+                        onChange={(e) => updateSettings({ printerIp: e.target.value.trim() }, activeManager)} className="min-h-[40px] flex-1 min-w-[140px] rounded-xl border px-3 text-sm" />
+                      <input aria-label="連接埠" type="number" min={1} max={65535} value={db.settings.printerPort || 9100}
+                        onChange={(e) => updateSettings({ printerPort: Number(e.target.value) || 9100 }, activeManager)} className="w-24 rounded-xl border px-3 text-sm" />
+                      <button type="button" disabled={!db.settings.printerIp} onClick={async () => {
+                        try { await printToIp(db.settings.printerIp || '', db.settings.printerPort || 9100, db.settings.storeName); showToast('測試單已送至出單機'); }
+                        catch (error) { showToast(error instanceof Error ? error.message : '測試出單失敗'); }
+                      }} className="rounded-xl bg-espresso-900 text-white px-3 text-xs font-bold disabled:opacity-40">測試列印</button>
+                    </div>
+                    <p className="text-xs text-espresso-500">由執行 Next.js 的主機連線至印表機；需支援 RAW ESC/POS。</p>
+                  </div>
                   <div className="p-3.5 rounded-2xl bg-cream-50 border border-stone-200 flex items-center justify-between gap-2">
                     <div className="min-w-0">
                       <div className="text-xs font-bold text-espresso-900 truncate">
@@ -723,7 +738,9 @@ export default function SettingPage() {
               {tableQrId && (() => {
                 const table = db.tables.find((t) => t.id === tableQrId && t.active);
                 return table ? <TableQrDialog table={table} storeId={activeStoreId}
-                  storeName={db.settings.storeName} baseUrl={qrBaseUrl} onClose={() => setTableQrId(null)} /> : null;
+                  storeName={db.settings.storeName}
+                  baseUrl={`${window.location.origin}/${encodeURIComponent(activeStoreId)}/liff`}
+                  onClose={() => setTableQrId(null)} /> : null;
               })()}
             </div>
           )}

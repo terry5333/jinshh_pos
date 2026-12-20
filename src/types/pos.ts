@@ -74,7 +74,7 @@ export interface OrderItem {
 export type OrderType = 'dine-in' | 'takeout';
 export type PaymentMethod = 'cash' | 'card' | 'line_pay';
 export type OrderStatus = 'pending' | 'preparing' | 'completed' | 'voided';
-export type OrderSource = 'pos' | 'liff';
+export type OrderSource = 'pos' | 'liff' | 'phone';
 
 export interface DiscountConfig {
   type: 'none' | 'percent' | 'fixed' | 'comp';
@@ -88,6 +88,8 @@ export interface Order {
   type: OrderType;
   tableNo: string;
   source?: OrderSource;
+  customerName?: string;
+  customerPhone?: string;
   items: OrderItem[];
   subtotal: number;
   discount: number;
@@ -232,6 +234,8 @@ export interface StoreSettings {
   kdsSoundEnabled: boolean;
   printerEnabled?: boolean;
   printerName?: string;
+  printerIp?: string;
+  printerPort?: number;
   cashDrawerEnabled?: boolean;
   cashDrawerPulseOnCash?: boolean;
   pointsEarnPerAmount: number;

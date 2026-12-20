@@ -8,6 +8,7 @@ import type { PaymentMethod } from '@/types/pos';
 
 interface CheckoutModalProps {
   open: boolean;
+  phoneOrder?: boolean;
   total: number;
   memberPhone: string;
   onMemberPhoneChange: (phone: string) => void;
@@ -29,6 +30,7 @@ const CASH_PRESETS = [100, 500, 1000, 2000];
 
 export function CheckoutModal({
   open,
+  phoneOrder = false,
   total,
   memberPhone,
   onMemberPhoneChange,
@@ -57,6 +59,7 @@ export function CheckoutModal({
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>('cash');
   const [cashInput, setCashInput] = useState<string>(String(total));
   const [submitting, setSubmitting] = useState(false);
+  const [joinMember, setJoinMember] = useState(false);
 
   useEffect(() => {
     if (open) {
@@ -66,11 +69,17 @@ export function CheckoutModal({
     }
   }, [availableMethods, open, total]);
 
+  useEffect(() => {
+    if (open) setJoinMember(Boolean(memberPhone));
+  // Initialize the choice when checkout opens.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open]);
+
   if (!open) return null;
 
   const cashReceivedNum = Number(cashInput) || 0;
   const changeDue = Math.max(0, cashReceivedNum - total);
-  const isPayAfter = db.settings.checkoutTiming === 'pay_after';
+  const isPayAfter = phoneOrder || db.settings.checkoutTiming === 'pay_after';
   const cashInsufficient = !isPayAfter && paymentMethod === 'cash' && cashReceivedNum < total;
 
   const handleSubmit = async (paidOverride?: boolean) => {
@@ -210,7 +219,12 @@ export function CheckoutModal({
                 本筆可累積 {Math.floor(total / Math.max(1, db.settings.pointsEarnPerAmount))} 點
               </span>
             </div>
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+            <p className="text-sm font-bold text-espresso-900">是否加入會員或使用既有會員優惠？</p>
+            <div className="flex gap-2">
+              <button type="button" onClick={() => setJoinMember(true)} className={`rounded-xl px-3 py-2 text-xs font-bold ${joinMember ? 'bg-amberwarm-600 text-white' : 'bg-white border'}`}>加入／使用會員</button>
+              <button type="button" onClick={() => { setJoinMember(false); onMemberPhoneChange(''); onMemberNameInputChange(''); }} className={`rounded-xl px-3 py-2 text-xs font-bold ${!joinMember ? 'bg-espresso-900 text-white' : 'bg-white border'}`}>此次略過</button>
+            </div>
+            {joinMember && <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
               <NumericInput
                 value={memberPhone}
                 onChangeValue={onMemberPhoneChange}
@@ -247,12 +261,14 @@ export function CheckoutModal({
                   />
                 )
               )}
-            </div>
+            </div>}
           </div>
         </div>
 
         <div className="px-6 py-4 bg-cream-50 border-t border-stone-200/80 flex gap-3">
-          {isPayAfter && (
+          {phoneOrder && <button type="button" disabled={submitting} onClick={() => handleSubmit(false)}
+            className="w-full min-h-[52px] rounded-2xl bg-espresso-900 text-white font-bold">送出電話訂單（取餐時付款）</button>}
+          {isPayAfter && !phoneOrder && (
             <button
               type="button"
               disabled={submitting}
@@ -262,7 +278,7 @@ export function CheckoutModal({
               先出餐（待餐後收款）
             </button>
           )}
-          <button
+          {!phoneOrder && <button
             type="button"
             disabled={(paymentMethod === 'cash' && cashReceivedNum < total) || submitting}
             onClick={() => handleSubmit(true)}
@@ -270,7 +286,7 @@ export function CheckoutModal({
           >
             <CheckCircle2 className="w-5 h-5" />
             <span>{submitting ? '處理中...' : isPayAfter ? '立即收款並出單' : '確認結帳並出單'}</span>
-          </button>
+          </button>}
         </div>
       </div>
     </div>

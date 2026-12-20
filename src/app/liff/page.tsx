@@ -65,6 +65,7 @@ export default function LiffOrderingPage() {
   const [orderType, setOrderType] = useState<OrderType>('takeout');
   const [tableNo, setTableNo] = useState<string>('外帶自取');
   const [isTableQrMode, setIsTableQrMode] = useState(false);
+  const [paramsReady, setParamsReady] = useState(false);
   const [activeCat, setActiveCat] = useState('all');
 
   const [lineUserId, setLineUserId] = useState<string>('');
@@ -122,6 +123,7 @@ export default function LiffOrderingPage() {
     const qTab = mergedParams.get('tab');
     const qTable = mergedParams.get('table');
     const qUid = mergedParams.get('lineUserId');
+    setParamsReady(true);
     if (qTable) {
       setIsTableQrMode(true);
       setOrderType('dine-in');
@@ -167,11 +169,11 @@ export default function LiffOrderingPage() {
   };
 
   useEffect(() => {
-    if (effectiveLiffId && ((window as LiffWindow).liff || sdkLoaded)) {
+    if (paramsReady && !isTableQrMode && effectiveLiffId && ((window as LiffWindow).liff || sdkLoaded)) {
       void initLiffSdk();
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [effectiveLiffId, sdkLoaded]);
+  }, [effectiveLiffId, sdkLoaded, paramsReady, isTableQrMode]);
 
   useEffect(() => {
     if (liffStatus !== 'loading') return;
@@ -481,14 +483,14 @@ export default function LiffOrderingPage() {
 
   return (
     <div className="min-h-dvh bg-[#f8f5f0] text-[#29241f]">
-      <Script
+      {paramsReady && !isTableQrMode && <Script
         src="https://static.line-scdn.net/liff/edge/2/sdk.js"
         strategy="afterInteractive"
         onLoad={() => {
           setSdkLoaded(true);
           void initLiffSdk();
         }}
-      />
+      />}
 
       {/* 1. REGISTRATION GATE */}
       {!registeredMember && (showRegistration || pageTab === 'member') ? (
