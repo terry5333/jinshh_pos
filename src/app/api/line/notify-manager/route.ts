@@ -4,6 +4,7 @@ import {
   buildLowStockFlexMessage,
   type DailyReportPayload,
 } from '@/lib/lineFlex';
+import { getLineAccessToken } from '@/lib/lineServer';
 import type { Product } from '@/types/pos';
 
 export async function POST(request: Request) {
@@ -28,8 +29,8 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: 'Invalid notification payload' }, { status: 400 });
     }
 
-    const token = process.env.LINE_CHANNEL_ACCESS_TOKEN;
-    const managerUserId = process.env.LINE_MANAGER_USER_ID;
+    const token = await getLineAccessToken();
+    const managerUserId = process.env.LINE_MANAGER_USER_ID?.trim();
 
     if (token && managerUserId) {
       const lineRes = await fetch('https://api.line.me/v2/bot/message/push', {

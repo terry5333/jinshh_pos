@@ -10,7 +10,7 @@ import type {
 } from '@/types/pos';
 
 export const STORE_NAME =
-  process.env.NEXT_PUBLIC_STORE_NAME || '暖日咖啡烘焙所 WarmRoast';
+  process.env.NEXT_PUBLIC_STORE_NAME || '金山隆蒜味肉羹';
 
 export const DEFAULT_PATTERNS = {
   staff: '0-1-2-5-8',

@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
 import { buildReceiptFlexMessage } from '@/lib/lineFlex';
+import { getLineAccessToken } from '@/lib/lineServer';
 import type { Order } from '@/types/pos';
 
 export async function POST(request: Request) {
@@ -18,7 +19,7 @@ export async function POST(request: Request) {
     const flexPayload =
       body.flexPayload ?? buildReceiptFlexMessage(body.order, body.memberPointsTotal);
 
-    const token = process.env.LINE_CHANNEL_ACCESS_TOKEN;
+    const token = await getLineAccessToken();
     const recipientId = body.lineUserId;
     const canSendLive = Boolean(
       token && recipientId && !recipientId.startsWith('U_MOCK_') && !recipientId.startsWith('U_LINE_')
