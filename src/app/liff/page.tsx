@@ -1219,12 +1219,32 @@ export default function LiffOrderingPage() {
                     key={v.id}
                     className="rounded-2xl border border-stone-200 border-l-4 border-l-[#D97706] bg-[#FCFBF9] p-4 flex items-center justify-between gap-3"
                   >
-                    <div>
+                    <div className="min-w-0">
+                      <div className="flex flex-wrap items-center gap-1.5 mb-1">
+                        <span
+                          className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                            v.conditionType === 'conditional'
+                              ? 'bg-amber-100 text-[#B45309]'
+                              : 'bg-emerald-100 text-emerald-800'
+                          }`}
+                        >
+                          {v.conditionType === 'conditional'
+                            ? v.minSpend && v.minSpend > 0
+                              ? `條件式 · 滿 NT$${v.minSpend} 可用`
+                              : '條件式優惠券'
+                            : '非條件式 · 無門檻'}
+                        </span>
+                      </div>
                       <div className="text-sm font-bold text-[#1C1815] flex items-center gap-1.5">
-                        <Ticket className="w-4 h-4 text-[#D97706]" />
-                        {v.title}
+                        <Ticket className="w-4 h-4 text-[#D97706] shrink-0" />
+                        <span className="truncate">{v.title}</span>
                       </div>
                       <div className="text-xs text-[#6E6760] mt-0.5">{v.subtitle}</div>
+                      {v.conditionNote && (
+                        <div className="text-[11px] text-[#B45309] mt-0.5">
+                          使用條件：{v.conditionNote}
+                        </div>
+                      )}
                       <div className="text-[11px] text-[#8C857E] mt-1.5 tabular-nums font-mono">
                         代碼：{v.code} · 到期：{new Date(v.expiresAt).toLocaleDateString('zh-TW')}
                       </div>

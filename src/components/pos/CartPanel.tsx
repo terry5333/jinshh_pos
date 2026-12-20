@@ -33,6 +33,8 @@ interface CartPanelProps {
   matchedMember?: Member;
   pointsToRedeem: number;
   setPointsToRedeem: (pts: number) => void;
+  appliedVoucherId?: string;
+  onSelectVoucher?: (voucherId: string | undefined) => void;
   heldCount: number;
   onUpdateQty: (itemId: string, delta: number) => void;
   onRemoveItem: (itemId: string) => void;
@@ -53,6 +55,8 @@ export function CartPanel({
   matchedMember,
   pointsToRedeem,
   setPointsToRedeem,
+  appliedVoucherId,
+  onSelectVoucher,
   heldCount,
   onUpdateQty,
   onRemoveItem,
@@ -238,34 +242,84 @@ export function CartPanel({
           </div>
 
           {matchedMember && (
-            <div className="flex items-center justify-between gap-2 px-3 py-2 rounded-2xl bg-amberwarm-50 border border-amberwarm-200 text-xs">
-              <div>
-                <span className="font-bold text-espresso-900">{matchedMember.name}</span>
-                <span className="ml-2 text-amberwarm-700 font-semibold tabular-nums">
-                  {matchedMember.points} 點（1點折${db.settings.pointsRedeemValue}）
-                </span>
-              </div>
-              {matchedMember.points > 0 && (
-                <button
-                  type="button"
-                  onClick={() =>
-                    setPointsToRedeem(
+            <div className="space-y-1.5">
+              <div className="flex items-center justify-between gap-2 px-3 py-2 rounded-2xl bg-amberwarm-50 border border-amberwarm-200 text-xs">
+                <div>
+                  <span className="font-bold text-espresso-900">{matchedMember.name}</span>
+                  <span className="ml-2 text-amberwarm-700 font-semibold tabular-nums">
+                    {matchedMember.points} 點（1點折${db.settings.pointsRedeemValue}）
+                  </span>
+                </div>
+                {matchedMember.points > 0 && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setPointsToRedeem(
+                        pointsToRedeem > 0
+                          ? 0
+                          : Math.min(
+                              matchedMember.points,
+                              Math.floor(
+                                (subtotal - discount) / Math.max(1, db.settings.pointsRedeemValue)
+                              )
+                            )
+                      )
+                    }
+                    className={`px-2.5 py-1 rounded-xl font-bold cursor-pointer transition-colors ${
                       pointsToRedeem > 0
-                        ? 0
-                        : Math.min(
-                            matchedMember.points,
-                            Math.floor((subtotal - discount) / Math.max(1, db.settings.pointsRedeemValue))
-                          )
-                    )
-                  }
-                  className={`px-2.5 py-1 rounded-xl font-bold cursor-pointer transition-colors ${
-                    pointsToRedeem > 0
-                      ? 'bg-espresso-900 text-white'
-                      : 'bg-white border border-amberwarm-300 text-amberwarm-700 hover:bg-amberwarm-100'
-                  }`}
-                >
-                  {pointsToRedeem > 0 ? `已折 $${pointsDiscountAmount}` : '點數折抵'}
-                </button>
+                        ? 'bg-espresso-900 text-white'
+                        : 'bg-white border border-amberwarm-300 text-amberwarm-700 hover:bg-amberwarm-100'
+                    }`}
+                  >
+                    {pointsToRedeem > 0 ? `已折 $${pointsDiscountAmount}` : '點數折抵'}
+                  </button>
+                )}
+              </div>
+
+              {(matchedMember.vouchers?.filter((v) => v.status === 'available').length ?? 0) > 0 && (
+                <div className="flex flex-wrap gap-1.5">
+                  {matchedMember.vouchers
+                    ?.filter((v) => v.status === 'available')
+                    .map((v) => {
+                      const minSpend = v.minSpend ?? 0;
+                      const eligible = v.conditionType !== 'conditional' || subtotal >= minSpend;
+                      const active = appliedVoucherId === v.id;
+                      return (
+                        <button
+                          key={v.id}
+                          type="button"
+                          disabled={!eligible}
+                          onClick={() => {
+                            if (active) {
+                              onSelectVoucher?.(undefined);
+                              setDiscountConfig({ type: 'none', value: 0 });
+                              return;
+                            }
+                            onSelectVoucher?.(v.id);
+                            if (v.rewardType === 'fixed_discount' && (v.rewardValue ?? 0) > 0) {
+                              setDiscountConfig({ type: 'fixed', value: v.rewardValue ?? 0 });
+                            } else if (
+                              v.rewardType === 'percent_discount' &&
+                              (v.rewardValue ?? 0) > 0
+                            ) {
+                              setDiscountConfig({ type: 'percent', value: v.rewardValue ?? 0 });
+                            }
+                          }}
+                          className={`px-2.5 py-1.5 rounded-xl text-[11px] font-bold border transition-all text-left ${
+                            !eligible
+                              ? 'bg-stone-100 border-stone-200 text-stone-400 cursor-not-allowed'
+                              : active
+                              ? 'bg-espresso-900 border-espresso-900 text-white cursor-pointer'
+                              : 'bg-white border-amberwarm-300 text-amberwarm-800 hover:bg-amberwarm-50 cursor-pointer'
+                          }`}
+                        >
+                          {v.title}
+                          {!eligible && `（差$${minSpend - subtotal}）`}
+                          {active && ' ✓'}
+                        </button>
+                      );
+                    })}
+                </div>
               )}
             </div>
           )}

@@ -91,6 +91,7 @@ export interface Order {
   discountConfig?: DiscountConfig;
   pointsUsed: number;
   pointsEarned: number;
+  appliedVoucherId?: string;
   total: number;
   paymentMethod: PaymentMethod;
   cashReceived?: number;
@@ -136,13 +137,39 @@ export interface PointTransaction {
   createdAt: number;
 }
 
-export interface GiftVoucher {
+export type VoucherConditionType = 'unconditional' | 'conditional';
+export type VoucherRewardType = 'fixed_discount' | 'percent_discount' | 'free_item';
+
+export interface VoucherTemplate {
   id: string;
   title: string;
   subtitle: string;
+  codePrefix: string;
+  conditionType: VoucherConditionType;
+  minSpend: number;
+  conditionNote?: string;
+  rewardType: VoucherRewardType;
+  rewardValue: number;
+  validDays: number;
+  autoGrantOnRegister?: boolean;
+  active: boolean;
+  createdAt: number;
+}
+
+export interface GiftVoucher {
+  id: string;
+  templateId?: string;
+  title: string;
+  subtitle: string;
   code: string;
+  conditionType?: VoucherConditionType;
+  minSpend?: number;
+  conditionNote?: string;
+  rewardType?: VoucherRewardType;
+  rewardValue?: number;
   status: 'available' | 'used' | 'expired';
   expiresAt: number;
+  createdAt?: number;
 }
 
 export interface BrandNewsItem {
@@ -208,6 +235,7 @@ export interface StoreSettings {
   pointsRedeemValue: number;
   minRedeemOrderTotal?: number;
   pointsRulesText?: string;
+  voucherTemplates?: VoucherTemplate[];
   quickNotes: string[];
 }
 

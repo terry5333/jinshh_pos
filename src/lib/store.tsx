@@ -41,6 +41,7 @@ import type {
   DiscountConfig,
   Employee,
   EmployeeRole,
+  GiftVoucher,
   HeldOrder,
   LineMessagePreview,
   Member,
@@ -57,6 +58,7 @@ import type {
   StoreLineConfig,
   StoreSettings,
   StoreTenant,
+  VoucherTemplate,
 } from '@/types/pos';
 
 const STORAGE_KEY = 'warmpos_platform_v4';
@@ -73,6 +75,7 @@ interface CheckoutPayload {
   memberPhone?: string;
   memberName?: string;
   pointsToRedeem: number;
+  appliedVoucherId?: string;
   paymentMethod: PaymentMethod;
   cashReceived?: number;
   paid?: boolean;
@@ -220,6 +223,17 @@ interface PosContextValue {
   upsertTable: (table: DiningTable, manager: Employee) => void;
   deleteTable: (tableId: string, manager: Employee) => void;
   updateSettings: (patch: Partial<StoreSettings>, manager: Employee) => void;
+  upsertVoucherTemplate: (
+    input: Omit<VoucherTemplate, 'id' | 'createdAt'> & { id?: string },
+    manager: Employee
+  ) => VoucherTemplate;
+  deleteVoucherTemplate: (templateId: string, manager: Employee) => void;
+  issueVoucherToMembers: (
+    templateId: string,
+    memberIds: string[] | 'all',
+    manager: Employee
+  ) => number;
+  revokeMemberVoucher: (memberId: string, voucherId: string, manager: Employee) => void;
   upsertMember: (
     input: { id?: string; phone: string; name: string; lineUserId?: string },
     manager?: Employee
@@ -307,6 +321,9 @@ function normalizePosState(raw: Partial<PosDatabaseState>): PosDatabaseState {
           },
           quickNotes: Array.isArray(raw.settings.quickNotes)
             ? raw.settings.quickNotes
+            : [],
+          voucherTemplates: Array.isArray(raw.settings.voucherTemplates)
+            ? raw.settings.voucherTemplates
             : [],
         }
       : INITIAL_SETTINGS,
@@ -1120,10 +1137,16 @@ export function PosProvider({ children }: { children: React.ReactNode }) {
           const existing = prev.members.find((m) => m.phone === phone);
           if (existing) {
             const newPoints = Math.max(0, existing.points - totalPointsDeducted + pointsEarned);
+            const nextVouchers = payload.appliedVoucherId
+              ? (existing.vouchers ?? []).map((v) =>
+                  v.id === payload.appliedVoucherId ? { ...v, status: 'used' as const } : v
+                )
+              : existing.vouchers;
             boundMember = {
               ...existing,
               points: newPoints,
               totalSpent: existing.totalSpent + total,
+              vouchers: nextVouchers,
             };
             updatedMemberPoints = newPoints;
             nextMembers = prev.members.map((m) => (m.id === existing.id ? boundMember! : m));
@@ -1184,6 +1207,7 @@ export function PosProvider({ children }: { children: React.ReactNode }) {
           discountConfig: payload.discountConfig,
           pointsUsed,
           pointsEarned,
+          appliedVoucherId: payload.appliedVoucherId,
           total,
           paymentMethod: payload.paymentMethod,
           cashReceived: isPaid ? payload.cashReceived : undefined,
@@ -1923,6 +1947,148 @@ export function PosProvider({ children }: { children: React.ReactNode }) {
     [commitState]
   );
 
+  const buildVoucherFromTemplate = (tpl: VoucherTemplate): GiftVoucher => {
+    const now = Date.now();
+    const rand = Math.random().toString(36).slice(2, 6).toUpperCase();
+    const prefix = tpl.codePrefix.trim().toUpperCase() || 'CPN';
+    return {
+      id: makeId('vch'),
+      templateId: tpl.id,
+      title: tpl.title,
+      subtitle: tpl.subtitle,
+      code: `${prefix}-${rand}`,
+      conditionType: tpl.conditionType,
+      minSpend: tpl.conditionType === 'conditional' ? Math.max(0, tpl.minSpend) : 0,
+      conditionNote: tpl.conditionNote,
+      rewardType: tpl.rewardType,
+      rewardValue: tpl.rewardValue,
+      status: 'available',
+      expiresAt: now + Math.max(1, tpl.validDays) * 86400000,
+      createdAt: now,
+    };
+  };
+
+  const upsertVoucherTemplate = useCallback(
+    (
+      input: Omit<VoucherTemplate, 'id' | 'createdAt'> & { id?: string },
+      manager: Employee
+    ): VoucherTemplate => {
+      let saved!: VoucherTemplate;
+      commitState((prev) => {
+        const list = prev.settings.voucherTemplates ?? [];
+        const existing = input.id ? list.find((t) => t.id === input.id) : undefined;
+        saved = {
+          ...input,
+          id: existing?.id || makeId('vtpl'),
+          title: input.title.trim(),
+          subtitle: input.subtitle.trim(),
+          codePrefix: (input.codePrefix || 'CPN').trim().toUpperCase().slice(0, 8),
+          minSpend: input.conditionType === 'conditional' ? Math.max(0, Number(input.minSpend) || 0) : 0,
+          rewardValue: Math.max(0, Number(input.rewardValue) || 0),
+          validDays: Math.max(1, Number(input.validDays) || 30),
+          createdAt: existing?.createdAt ?? Date.now(),
+        };
+        const nextTemplates = existing
+          ? list.map((t) => (t.id === existing.id ? saved : t))
+          : [saved, ...list];
+        return {
+          ...prev,
+          settings: {
+            ...prev.settings,
+            voucherTemplates: nextTemplates,
+          },
+          auditLogs: appendAudit(
+            prev.auditLogs,
+            manager,
+            'UPDATE_SETTINGS',
+            saved.id,
+            `${existing ? '更新' : '新增'}${saved.conditionType === 'conditional' ? '條件式' : '非條件式'}優惠券「${saved.title}」`
+          ),
+        };
+      });
+      return saved;
+    },
+    [commitState]
+  );
+
+  const deleteVoucherTemplate = useCallback(
+    (templateId: string, manager: Employee) => {
+      commitState((prev) => {
+        const list = prev.settings.voucherTemplates ?? [];
+        const target = list.find((t) => t.id === templateId);
+        return {
+          ...prev,
+          settings: {
+            ...prev.settings,
+            voucherTemplates: list.filter((t) => t.id !== templateId),
+          },
+          auditLogs: appendAudit(
+            prev.auditLogs,
+            manager,
+            'UPDATE_SETTINGS',
+            templateId,
+            `刪除優惠券範本「${target?.title || templateId}」`
+          ),
+        };
+      });
+    },
+    [commitState]
+  );
+
+  const issueVoucherToMembers = useCallback(
+    (templateId: string, memberIds: string[] | 'all', manager: Employee): number => {
+      let issuedCount = 0;
+      commitState((prev) => {
+        const tpl = (prev.settings.voucherTemplates ?? []).find((t) => t.id === templateId);
+        if (!tpl) return prev;
+        const targetSet = memberIds === 'all' ? null : new Set(memberIds);
+        const nextMembers = prev.members.map((m) => {
+          if (targetSet && !targetSet.has(m.id)) return m;
+          issuedCount += 1;
+          const voucher = buildVoucherFromTemplate(tpl);
+          return {
+            ...m,
+            vouchers: [voucher, ...(m.vouchers ?? [])],
+          };
+        });
+        return {
+          ...prev,
+          members: nextMembers,
+          auditLogs: appendAudit(
+            prev.auditLogs,
+            manager,
+            'UPDATE_MEMBER_POINTS',
+            tpl.id,
+            `發放優惠券「${tpl.title}」給 ${issuedCount} 位會員`
+          ),
+        };
+      });
+      return issuedCount;
+    },
+    [commitState]
+  );
+
+  const revokeMemberVoucher = useCallback(
+    (memberId: string, voucherId: string, manager: Employee) => {
+      commitState((prev) => ({
+        ...prev,
+        members: prev.members.map((m) =>
+          m.id === memberId
+            ? { ...m, vouchers: (m.vouchers ?? []).filter((v) => v.id !== voucherId) }
+            : m
+        ),
+        auditLogs: appendAudit(
+          prev.auditLogs,
+          manager,
+          'UPDATE_MEMBER_POINTS',
+          voucherId,
+          `回收會員優惠券 (${voucherId})`
+        ),
+      }));
+    },
+    [commitState]
+  );
+
   const upsertMember = useCallback(
     (
       input: { id?: string; phone: string; name: string; lineUserId?: string },
@@ -1945,6 +2111,9 @@ export function PosProvider({ children }: { children: React.ReactNode }) {
             members: prev.members.map((m) => (m.id === existing.id ? saved : m)),
           };
         }
+        const autoVouchers = (prev.settings.voucherTemplates ?? [])
+          .filter((t) => t.active && t.autoGrantOnRegister)
+          .map((t) => buildVoucherFromTemplate(t));
         saved = {
           id: makeId('mem'),
           phone: input.phone.trim(),
@@ -1952,6 +2121,7 @@ export function PosProvider({ children }: { children: React.ReactNode }) {
           lineUserId: input.lineUserId,
           points: 0,
           totalSpent: 0,
+          vouchers: autoVouchers,
           createdAt: Date.now(),
         };
         return {
@@ -2303,6 +2473,10 @@ export function PosProvider({ children }: { children: React.ReactNode }) {
     upsertTable,
     deleteTable,
     updateSettings,
+    upsertVoucherTemplate,
+    deleteVoucherTemplate,
+    issueVoucherToMembers,
+    revokeMemberVoucher,
     upsertMember,
     adjustMemberPoints,
     updateEmployeePattern,

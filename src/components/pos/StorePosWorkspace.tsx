@@ -87,6 +87,7 @@ export function StorePosWorkspace() {
   const [memberPhone, setMemberPhone] = useState('');
   const [memberNameInput, setMemberNameInput] = useState('');
   const [pointsToRedeem, setPointsToRedeem] = useState(0);
+  const [appliedVoucherId, setAppliedVoucherId] = useState<string | undefined>(undefined);
 
   const [modifierProduct, setModifierProduct] = useState<Product | null>(null);
   const [heldDrawerOpen, setHeldDrawerOpen] = useState(false);
@@ -194,6 +195,7 @@ export function StorePosWorkspace() {
     setMemberPhone('');
     setMemberNameInput('');
     setPointsToRedeem(0);
+    setAppliedVoucherId(undefined);
   };
 
   const handleSelectTable = (name: string) => {
@@ -264,6 +266,7 @@ export function StorePosWorkspace() {
       memberPhone: memberPhone.trim() || undefined,
       memberName: memberNameInput.trim() || undefined,
       pointsToRedeem,
+      appliedVoucherId,
       paymentMethod,
       cashReceived,
       paid,
@@ -699,6 +702,8 @@ export function StorePosWorkspace() {
               matchedMember={matchedMember}
               pointsToRedeem={pointsToRedeem}
               setPointsToRedeem={setPointsToRedeem}
+              appliedVoucherId={appliedVoucherId}
+              onSelectVoucher={setAppliedVoucherId}
               heldCount={db.heldOrders.length}
               onUpdateQty={handleUpdateQty}
               onRemoveItem={(id) =>

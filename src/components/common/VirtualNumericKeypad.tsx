@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import { Delete, CornerDownLeft, X, ShieldCheck } from 'lucide-react';
 
 interface VirtualNumericKeypadProps {
@@ -32,20 +32,51 @@ export function VirtualNumericKeypad({
   submitLabel = '確認',
   inline = false,
 }: VirtualNumericKeypadProps) {
-  const pushDigit = (digit: string) => {
-    if (digit === '.' && (!allowDecimal || value.includes('.'))) return;
-    if (value.length >= maxLength) return;
-    const next = value === '0' && digit !== '.' ? digit : `${value}${digit}`;
-    onChange(next);
-  };
+  const pushDigit = useCallback(
+    (digit: string) => {
+      if (digit === '.' && (!allowDecimal || value.includes('.'))) return;
+      if (value.length >= maxLength) return;
+      onChange(`${value}${digit}`);
+    },
+    [allowDecimal, maxLength, onChange, value]
+  );
 
-  const handleBackspace = () => {
+  const handleBackspace = useCallback(() => {
     onChange(value.slice(0, -1));
-  };
+  }, [onChange, value]);
 
-  const handleClear = () => {
+  const handleClear = useCallback(() => {
     onChange('');
-  };
+  }, [onChange]);
+
+  // Support physical keyboard input (0-9, Numpad 0-9, Backspace, Enter, Escape)
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
+      const target = e.target as HTMLElement | null;
+      const tag = target?.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+
+      if (/^[0-9]$/.test(e.key)) {
+        e.preventDefault();
+        pushDigit(e.key);
+      } else if (e.key === '.' && allowDecimal) {
+        e.preventDefault();
+        pushDigit('.');
+      } else if (e.key === 'Backspace') {
+        e.preventDefault();
+        handleBackspace();
+      } else if (e.key === 'Enter' && onSubmit) {
+        e.preventDefault();
+        onSubmit();
+      } else if (e.key === 'Escape' && onClose) {
+        e.preventDefault();
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [allowDecimal, handleBackspace, onClose, onSubmit, pushDigit]);
 
   const keys = ['1', '2', '3', '4', '5', '6', '7', '8', '9'];
 
@@ -220,12 +251,18 @@ export function NumericInput({
   }, [value, open]);
 
   const handleOpen = () => {
-    setDraft(String(value ?? ''));
+    if (typeof value === 'number' && value === 0) {
+      setDraft('');
+    } else {
+      setDraft(String(value ?? ''));
+    }
     setOpen(true);
   };
 
   const handleConfirm = () => {
-    onChangeValue(draft);
+    const finalVal =
+      typeof value === 'number' && draft === '' ? '0' : draft;
+    onChangeValue(finalVal);
     setOpen(false);
   };
 
