@@ -14,7 +14,7 @@ export async function POST(request: Request) {
       origin?: string;
     };
 
-    const storeId = body.storeId || 'jinshh';
+    const storeId = body.storeId || 'store';
     const storeName = body.storeName || 'WarmPOS 門市';
     const liffId = body.lineConfig?.liffId?.trim() || process.env.NEXT_PUBLIC_LIFF_ID?.trim();
     const baseAppUrl = body.origin || 'https://jinshh-pos.vercel.app';
@@ -43,6 +43,10 @@ export async function POST(request: Request) {
       storeName,
       liffOrderUrl,
       liffMemberUrl,
+      preBindRichMenuJson: body.lineConfig?.preBindRichMenuJson,
+      postBindRichMenuJson: body.lineConfig?.postBindRichMenuJson,
+      preBindImageDataUrl: body.lineConfig?.preBindImageDataUrl,
+      postBindImageDataUrl: body.lineConfig?.postBindImageDataUrl,
     });
 
     return NextResponse.json({

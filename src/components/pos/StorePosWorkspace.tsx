@@ -52,6 +52,7 @@ const PAYMENT_LABEL: Record<PaymentMethod, string> = {
 export function StorePosWorkspace() {
   const {
     db,
+    stores,
     activeStoreId,
     activeStore,
     storeNotFound,
@@ -295,18 +296,43 @@ export function StorePosWorkspace() {
     );
   }
 
+  if (stores.length === 0 || (!activeStore && !storeNotFound)) {
+    return (
+      <div className="min-h-dvh flex flex-col items-center justify-center bg-cream-100 p-6 text-center space-y-4">
+        <div className="w-16 h-16 rounded-3xl bg-white border border-stone-200 shadow-soft flex items-center justify-center text-espresso-900">
+          <LayoutGrid className="w-8 h-8" />
+        </div>
+        <h1 className="text-xl font-extrabold text-espresso-900">尚未建立任何門市</h1>
+        <p className="text-sm text-espresso-500 max-w-md leading-relaxed">
+          本系統已清空所有預設範例資料。請先前往管理員總控台建立您的第一間門市、菜單與 LINE OA 設定。
+        </p>
+        <Link
+          href="/admin"
+          className="min-h-[48px] px-6 rounded-2xl bg-espresso-900 hover:bg-espresso-700 text-white text-sm font-bold inline-flex items-center justify-center shadow-sm"
+        >
+          前往總控台建立第一間門市
+        </Link>
+      </div>
+    );
+  }
+
   if (storeNotFound) {
     return (
       <div className="min-h-dvh flex flex-col items-center justify-center bg-cream-100 p-6 text-center space-y-4">
         <h1 className="text-xl font-extrabold text-espresso-900">找不到門市代碼：{activeStoreId}</h1>
-        <p className="text-sm text-espresso-500">請前往總控台建立此門市或返回預設門市。</p>
-        <div className="flex gap-3">
-          <Link href="/admin" className="px-5 py-3 rounded-2xl bg-espresso-900 text-white text-sm font-bold">
-            前往總後台建立門市
+        <p className="text-sm text-espresso-500">請前往總控台建立此門市或選擇已建立的門市。</p>
+        <div className="flex flex-wrap justify-center gap-3">
+          <Link href="/admin" className="min-h-[44px] px-5 py-3 rounded-2xl bg-espresso-900 text-white text-sm font-bold inline-flex items-center">
+            前往總控台管理門市
           </Link>
-          <Link href="/jinshh/pos" className="px-5 py-3 rounded-2xl bg-white border border-stone-200 text-sm font-bold">
-            前往金山隆預設店
-          </Link>
+          {stores[0] && (
+            <Link
+              href={`/${stores[0].id}/pos`}
+              className="min-h-[44px] px-5 py-3 rounded-2xl bg-white border border-stone-200 text-sm font-bold inline-flex items-center"
+            >
+              前往 {stores[0].db.settings.storeName || stores[0].id}
+            </Link>
+          )}
         </div>
       </div>
     );

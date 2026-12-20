@@ -116,7 +116,18 @@ export default function SettingPage() {
     window.setTimeout(() => setToastMsg(null), 3000);
   };
 
-  const activeManager = currentEmployee;
+  const activeManager =
+    currentEmployee ??
+    (db.employees.length === 0 && activeStore
+      ? {
+          id: 'store-bootstrap',
+          name: '門市初始化管理員',
+          title: 'Setup',
+          role: 'manager' as const,
+          patternHash: '',
+          active: true,
+        }
+      : null);
 
   const qrBaseUrl = useMemo(() => {
     const liffId = activeStore?.lineConfig.liffId || process.env.NEXT_PUBLIC_LIFF_ID;
@@ -177,6 +188,21 @@ export default function SettingPage() {
     return (
       <div className="min-h-dvh flex items-center justify-center bg-cream-100 text-espresso-500 text-sm">
         設定中心載入中...
+      </div>
+    );
+  }
+
+  if (!activeStore) {
+    return (
+      <div className="min-h-dvh flex flex-col items-center justify-center bg-cream-100 p-6 text-center space-y-4">
+        <h1 className="text-xl font-extrabold text-espresso-900">尚未建立任何門市</h1>
+        <p className="text-sm text-espresso-500">請先前往總控台建立門市資料。</p>
+        <Link
+          href="/admin"
+          className="min-h-[44px] px-5 rounded-2xl bg-espresso-900 text-white text-sm font-bold inline-flex items-center"
+        >
+          前往總控台
+        </Link>
       </div>
     );
   }

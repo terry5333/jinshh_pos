@@ -2,10 +2,9 @@
 
 import React, { useState } from 'react';
 import Link from 'next/link';
-import { ShieldCheck, Lock, KeyRound, RotateCcw, X, Coffee, ArrowLeft, Grid3X3, Hash } from 'lucide-react';
+import { ShieldCheck, X, Coffee, ArrowLeft, Grid3X3, Hash, UserPlus } from 'lucide-react';
 import { PatternLock } from './PatternLock';
 import { VirtualNumericKeypad } from '@/components/common/VirtualNumericKeypad';
-import { DEFAULT_PATTERNS, DEFAULT_PINS } from '@/lib/seedData';
 import { usePos } from '@/lib/store';
 import type { Employee } from '@/types/pos';
 
@@ -30,13 +29,13 @@ export function AuthModal({
     unlockWithPattern,
     unlockWithPin,
     verifyManagerPattern,
-    resetDemoData,
     currentEmployee,
   } = usePos();
   const [unlockMethod, setUnlockMethod] = useState<'pattern' | 'pin'>('pattern');
   const [pinDraft, setPinDraft] = useState('');
   const [error, setError] = useState<string | null>(null);
-  const [showHint, setShowHint] = useState(true);
+
+  const activeEmployees = db.employees.filter((e) => e.active);
 
   const handlePatternComplete = (pattern: string) => {
     if (mode === 'manager-elevate') {
@@ -91,7 +90,7 @@ export function AuthModal({
             <X className="w-5 h-5" />
           </button>
         )}
-        {mode === 'manager-elevate' && !onCancel && (
+        {mode === 'manager-elevate' && !onCancel && activeStoreId && (
           <Link
             href={`/${activeStoreId}/pos`}
             className="inline-flex items-center gap-1.5 text-xs font-bold text-espresso-500 hover:text-espresso-900 mb-3"
@@ -109,9 +108,11 @@ export function AuthModal({
               <Coffee className="w-7 h-7" />
             )}
           </div>
-          <p className="text-xs font-semibold tracking-wider uppercase text-amberwarm-600 mb-1">
-            {db.settings.storeName}
-          </p>
+          {db.settings.storeName && (
+            <p className="text-xs font-semibold tracking-wider uppercase text-amberwarm-600 mb-1">
+              {db.settings.storeName}
+            </p>
+          )}
           <h1 id="auth-modal-title" className="text-xl font-bold text-espresso-900">
             {title || (mode === 'manager-elevate' ? '員工雙重驗證' : '員工班別解鎖')}
           </h1>
@@ -123,133 +124,86 @@ export function AuthModal({
           </p>
         </div>
 
-        {mode === 'lockscreen' && (
-          <div className="flex items-center gap-1.5 p-1 rounded-2xl bg-cream-100 mb-4">
-            <button
-              type="button"
-              onClick={() => {
-                setUnlockMethod('pattern');
-                setError(null);
-              }}
-              className={`flex-1 min-h-[40px] rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer ${
-                unlockMethod === 'pattern'
-                  ? 'bg-white text-espresso-900 shadow-xs'
-                  : 'text-espresso-500'
-              }`}
-            >
-              <Grid3X3 className="w-4 h-4" />
-              圖形鎖解鎖
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                setUnlockMethod('pin');
-                setError(null);
-              }}
-              className={`flex-1 min-h-[40px] rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer ${
-                unlockMethod === 'pin'
-                  ? 'bg-white text-espresso-900 shadow-xs'
-                  : 'text-espresso-500'
-              }`}
-            >
-              <Hash className="w-4 h-4" />
-              PIN 碼輸入
-            </button>
-          </div>
-        )}
-
-        {unlockMethod === 'pattern' || mode === 'manager-elevate' ? (
-          <PatternLock onComplete={handlePatternComplete} error={error} />
-        ) : (
-          <div className="flex justify-center">
-            <VirtualNumericKeypad
-              inline
-              value={pinDraft}
-              onChange={setPinDraft}
-              onSubmit={() => handlePinSubmit()}
-              maskInput
-              maxLength={8}
-              title="輸入員工 PIN 碼"
-              submitLabel="確認解鎖打卡"
-            />
-          </div>
-        )}
-
-        {error && (
-          <div
-            role="alert"
-            className="mt-4 px-4 py-2.5 rounded-2xl bg-red-50 border border-red-200 text-red-700 text-sm text-center font-medium"
-          >
-            {error}
-          </div>
-        )}
-
-        {/* Testing guide & demo reset */}
-        <div className="mt-5 pt-4 border-t border-stone-200/70">
-          <div className="flex items-center justify-between">
-            <button
-              type="button"
-              onClick={() => setShowHint((v) => !v)}
-              className="inline-flex items-center gap-1.5 text-xs font-medium text-espresso-500 hover:text-espresso-900 py-2 cursor-pointer"
-            >
-              <KeyRound className="w-3.5 h-3.5" />
-              {showHint ? '隱藏測試圖形提示' : '顯示測試圖形提示'}
-            </button>
-
-            {mode === 'lockscreen' && (
-              <button
-                type="button"
-                onClick={() => {
-                  resetDemoData();
-                  setError(null);
-                }}
-                className="inline-flex items-center gap-1.5 text-xs font-medium text-amberwarm-700 hover:text-amberwarm-600 py-2 cursor-pointer"
+        {activeEmployees.length === 0 ? (
+          <div className="rounded-3xl bg-cream-50 border border-stone-200 p-5 text-center space-y-3">
+            <UserPlus className="w-8 h-8 text-amberwarm-600 mx-auto" />
+            <div className="text-sm font-bold text-espresso-900">尚無可用的員工帳號</div>
+            <p className="text-xs text-espresso-500">
+              請先至店家設定新增店長或門市員工帳號，即可使用圖形鎖與 PIN 碼登入。
+            </p>
+            {activeStoreId && (
+              <Link
+                href={`/${activeStoreId}/setting?tab=staff_store`}
+                className="inline-flex items-center justify-center min-h-[44px] px-5 rounded-2xl bg-espresso-900 text-white text-xs font-bold"
               >
-                <RotateCcw className="w-3.5 h-3.5" />
-                重置測試資料
-              </button>
+                前往設定建立員工
+              </Link>
             )}
           </div>
+        ) : (
+          <>
+            {mode === 'lockscreen' && (
+              <div className="flex items-center gap-1.5 p-1 rounded-2xl bg-cream-100 mb-4">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setUnlockMethod('pattern');
+                    setError(null);
+                  }}
+                  className={`flex-1 min-h-[40px] rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer ${
+                    unlockMethod === 'pattern'
+                      ? 'bg-white text-espresso-900 shadow-xs'
+                      : 'text-espresso-500'
+                  }`}
+                >
+                  <Grid3X3 className="w-4 h-4" />
+                  圖形鎖解鎖
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setUnlockMethod('pin');
+                    setError(null);
+                  }}
+                  className={`flex-1 min-h-[40px] rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer ${
+                    unlockMethod === 'pin'
+                      ? 'bg-white text-espresso-900 shadow-xs'
+                      : 'text-espresso-500'
+                  }`}
+                >
+                  <Hash className="w-4 h-4" />
+                  PIN 碼輸入
+                </button>
+              </div>
+            )}
 
-          {showHint && (
-            <div className="mt-2 rounded-2xl bg-cream-100 p-3.5 text-xs text-espresso-700 space-y-2">
-              <div className="flex items-center justify-between gap-2">
-                <span className="inline-flex items-center gap-1.5">
-                  <Lock className="w-3.5 h-3.5 text-espresso-500" />
-                  林小晴（PIN {DEFAULT_PINS.staff}）
-                </span>
-                <button
-                  type="button"
-                  onClick={() =>
-                    unlockMethod === 'pin'
-                      ? handlePinSubmit(DEFAULT_PINS.staff)
-                      : handlePatternComplete(DEFAULT_PATTERNS.staff)
-                  }
-                  className="px-2.5 py-1 rounded-xl bg-white border border-stone-200 font-mono font-semibold text-espresso-900 hover:bg-amberwarm-50 cursor-pointer tabular-nums"
-                >
-                  {unlockMethod === 'pin' ? `PIN ${DEFAULT_PINS.staff}` : DEFAULT_PATTERNS.staff}
-                </button>
+            {unlockMethod === 'pattern' || mode === 'manager-elevate' ? (
+              <PatternLock onComplete={handlePatternComplete} error={error} />
+            ) : (
+              <div className="flex justify-center">
+                <VirtualNumericKeypad
+                  inline
+                  value={pinDraft}
+                  onChange={setPinDraft}
+                  onSubmit={() => handlePinSubmit()}
+                  maskInput
+                  maxLength={8}
+                  title="輸入員工 PIN 碼"
+                  submitLabel="確認解鎖打卡"
+                />
               </div>
-              <div className="flex items-center justify-between gap-2">
-                <span className="inline-flex items-center gap-1.5">
-                  <ShieldCheck className="w-3.5 h-3.5 text-amberwarm-600" />
-                  陳柏宇（PIN {DEFAULT_PINS.manager}）
-                </span>
-                <button
-                  type="button"
-                  onClick={() =>
-                    unlockMethod === 'pin'
-                      ? handlePinSubmit(DEFAULT_PINS.manager)
-                      : handlePatternComplete(DEFAULT_PATTERNS.manager)
-                  }
-                  className="px-2.5 py-1 rounded-xl bg-white border border-amberwarm-200 font-mono font-semibold text-amberwarm-700 hover:bg-amberwarm-50 cursor-pointer tabular-nums"
-                >
-                  {unlockMethod === 'pin' ? `PIN ${DEFAULT_PINS.manager}` : DEFAULT_PATTERNS.manager}
-                </button>
+            )}
+
+            {error && (
+              <div
+                role="alert"
+                className="mt-4 px-4 py-2.5 rounded-2xl bg-red-50 border border-red-200 text-red-700 text-sm text-center font-medium"
+              >
+                {error}
               </div>
-            </div>
-          )}
-        </div>
+            )}
+          </>
+        )}
       </div>
     </div>
   );

@@ -39,6 +39,7 @@ export interface Product {
   categoryId: string;
   name: string;
   description?: string;
+  imageUrl?: string;
   price: number;
   redeemPoints?: number;
   stock: number;
@@ -262,6 +263,10 @@ export interface StoreLineConfig {
   managerLineUserId?: string;
   preBindRichMenuId?: string;
   postBindRichMenuId?: string;
+  preBindRichMenuJson?: string;
+  postBindRichMenuJson?: string;
+  preBindImageDataUrl?: string;
+  postBindImageDataUrl?: string;
   richMenuSyncedAt?: number;
 }
 

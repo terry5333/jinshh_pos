@@ -101,7 +101,6 @@ service cloud.firestore {
         hasOnlyAllowedFields(data, allowedFields) &&
         hasRequiredFields(data, requiredFields) &&
         data.defaultStoreId is string &&
-        data.defaultStoreId.size() >= 1 &&
         data.defaultStoreId.size() <= 64 &&
         isValidList(data.storeIds, 50) &&
         data.updatedAt is number &&
@@ -168,7 +167,7 @@ service cloud.firestore {
     match /warmpos_stores/{storeId} {
       allow read: if isAuthenticated();
       allow create, update: if isAuthenticated() && isValidStoreTenant(storeId, request.resource.data);
-      allow delete: if false;
+      allow delete: if isAuthenticated();
     }
 
     match /{document=**} {

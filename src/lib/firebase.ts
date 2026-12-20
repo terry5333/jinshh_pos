@@ -2,6 +2,7 @@ import { initializeApp, getApps, type FirebaseApp } from 'firebase/app';
 import { getAuth, signInAnonymously, type Auth } from 'firebase/auth';
 import {
   collection,
+  deleteDoc,
   doc,
   getDoc,
   getFirestore,
@@ -189,6 +190,13 @@ export async function pushStoreTenantRemote(store: StoreTenant): Promise<void> {
   const ref = doc(db, STORES_COLLECTION, store.id);
   const cleanStore = JSON.parse(JSON.stringify(store)) as StoreTenant;
   await setDoc(ref, cleanStore, { merge: false });
+}
+
+export async function deleteStoreTenantRemote(storeId: string): Promise<void> {
+  const db = getFirebaseDb();
+  if (!db) return;
+  await ensureFirebaseAuth();
+  await deleteDoc(doc(db, STORES_COLLECTION, storeId));
 }
 
 export function subscribePlatformMetaRemote(

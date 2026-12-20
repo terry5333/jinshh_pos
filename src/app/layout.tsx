@@ -3,7 +3,7 @@ import './globals.css';
 import { PosProvider } from '@/lib/store';
 
 export const metadata: Metadata = {
-  title: '金山隆蒜味肉羹 | 雲端 POS 與廚房管理系統',
+  title: 'WarmPOS | 雲端餐飲 POS 與 LINE 會員系統',
   description: '支援九宮格圖形鎖、Firebase 即時同步 KDS 廚房看板與 LINE 生態系整合的現代化餐飲雲端 POS 系統',
 };
 

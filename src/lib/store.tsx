@@ -12,7 +12,7 @@ import React, {
 import { usePathname } from 'next/navigation';
 import { hashPattern } from './crypto';
 import {
-  fetchLegacyMainStateOnce,
+  deleteStoreTenantRemote,
   isFirebaseConfigured,
   pushPlatformMetaRemote,
   pushPosStateRemote,
@@ -30,11 +30,7 @@ import {
   createInitialSeedState,
   createStoreTenantSeed,
   DEFAULT_STORE_ID,
-  INITIAL_BRAND_NEWS,
-  INITIAL_MODIFIER_TEMPLATES,
-  INITIAL_POINT_TRANSACTIONS,
   INITIAL_SETTINGS,
-  INITIAL_TABLES,
 } from './seedData';
 import type {
   AuditAction,
@@ -63,10 +59,10 @@ import type {
   StoreTenant,
 } from '@/types/pos';
 
-const STORAGE_KEY = 'warmpos_platform_v3';
-const ACTIVE_STORE_KEY = 'warmpos_active_store_id';
+const STORAGE_KEY = 'warmpos_platform_v4';
+const ACTIVE_STORE_KEY = 'warmpos_active_store_id_v4';
 const SESSION_EMP_KEY = 'warmpos_active_employee_id';
-const CHANNEL_NAME = 'warmpos_platform_sync_v3';
+const CHANNEL_NAME = 'warmpos_platform_sync_v4';
 const RESERVED_FIRST_SEGMENTS = new Set(['admin', 'pos', 'kds', 'setting', 'liff', 'api', '']);
 
 interface CheckoutPayload {
@@ -109,8 +105,8 @@ interface PosContextValue {
     storeName: string;
     storeCode: string;
     password: string;
-    copyDefaultMenu?: boolean;
   }) => StoreTenant;
+  deleteStoreTenant: (storeId: string) => void;
   updateStoreMeta: (
     storeId: string,
     patch: { storeCode?: string; password?: string; onboardingCompleted?: boolean }
@@ -281,14 +277,13 @@ function appendAudit(
 }
 
 function normalizePosState(raw: Partial<PosDatabaseState>): PosDatabaseState {
-  const seed = createInitialSeedState();
   return {
-    employees: Array.isArray(raw.employees) ? raw.employees : seed.employees,
-    categories: Array.isArray(raw.categories) ? raw.categories : seed.categories,
+    employees: Array.isArray(raw.employees) ? raw.employees : [],
+    categories: Array.isArray(raw.categories) ? raw.categories : [],
     modifierTemplates: Array.isArray(raw.modifierTemplates)
       ? raw.modifierTemplates
-      : INITIAL_MODIFIER_TEMPLATES,
-    products: Array.isArray(raw.products) ? raw.products : seed.products,
+      : [],
+    products: Array.isArray(raw.products) ? raw.products : [],
     tables: Array.isArray(raw.tables)
       ? raw.tables.map((t, idx) => ({
           ...t,
@@ -298,7 +293,7 @@ function normalizePosState(raw: Partial<PosDatabaseState>): PosDatabaseState {
           width: typeof t.width === 'number' ? t.width : 17,
           height: typeof t.height === 'number' ? t.height : 22,
         }))
-      : INITIAL_TABLES,
+      : [],
     settings: raw.settings
       ? {
           ...INITIAL_SETTINGS,
@@ -309,31 +304,30 @@ function normalizePosState(raw: Partial<PosDatabaseState>): PosDatabaseState {
           },
           quickNotes: Array.isArray(raw.settings.quickNotes)
             ? raw.settings.quickNotes
-            : INITIAL_SETTINGS.quickNotes,
+            : [],
         }
       : INITIAL_SETTINGS,
-    orders: Array.isArray(raw.orders) ? raw.orders : seed.orders,
+    orders: Array.isArray(raw.orders) ? raw.orders : [],
     heldOrders: Array.isArray(raw.heldOrders) ? raw.heldOrders : [],
-    members: Array.isArray(raw.members) ? raw.members : seed.members,
+    members: Array.isArray(raw.members) ? raw.members : [],
     pointTransactions: Array.isArray(raw.pointTransactions)
       ? raw.pointTransactions
-      : INITIAL_POINT_TRANSACTIONS,
-    auditLogs: Array.isArray(raw.auditLogs) ? raw.auditLogs : seed.auditLogs,
+      : [],
+    auditLogs: Array.isArray(raw.auditLogs) ? raw.auditLogs : [],
     linePreviews: Array.isArray(raw.linePreviews) ? raw.linePreviews : [],
-    orderSequence: typeof raw.orderSequence === 'number' ? raw.orderSequence : seed.orderSequence,
+    orderSequence: typeof raw.orderSequence === 'number' ? raw.orderSequence : 1,
   };
 }
 
 function normalizeStoreTenant(raw: Partial<StoreTenant>, fallbackId: string): StoreTenant {
-  const seed = createInitialPlatformState().stores[DEFAULT_STORE_ID];
   const id = raw.id || fallbackId;
   return {
     id,
     storeCode: raw.storeCode || id.toUpperCase().slice(0, 6),
-    storePasswordHash: raw.storePasswordHash || seed.storePasswordHash,
-    storePasswordHint: raw.storePasswordHint ?? '1234',
+    storePasswordHash: raw.storePasswordHash || hashPattern('1234'),
+    storePasswordHint: raw.storePasswordHint ?? '',
     onboardingCompleted:
-      typeof raw.onboardingCompleted === 'boolean' ? raw.onboardingCompleted : true,
+      typeof raw.onboardingCompleted === 'boolean' ? raw.onboardingCompleted : false,
     createdAt: typeof raw.createdAt === 'number' ? raw.createdAt : Date.now(),
     lineConfig: {
       channelId: raw.lineConfig?.channelId ?? '',
@@ -344,15 +338,18 @@ function normalizeStoreTenant(raw: Partial<StoreTenant>, fallbackId: string): St
       managerLineUserId: raw.lineConfig?.managerLineUserId ?? '',
       preBindRichMenuId: raw.lineConfig?.preBindRichMenuId,
       postBindRichMenuId: raw.lineConfig?.postBindRichMenuId,
+      preBindRichMenuJson: raw.lineConfig?.preBindRichMenuJson,
+      postBindRichMenuJson: raw.lineConfig?.postBindRichMenuJson,
+      preBindImageDataUrl: raw.lineConfig?.preBindImageDataUrl,
+      postBindImageDataUrl: raw.lineConfig?.postBindImageDataUrl,
       richMenuSyncedAt: raw.lineConfig?.richMenuSyncedAt,
     },
-    brandNews: Array.isArray(raw.brandNews) ? raw.brandNews : INITIAL_BRAND_NEWS,
+    brandNews: Array.isArray(raw.brandNews) ? raw.brandNews : [],
     db: normalizePosState(raw.db ?? {}),
   };
 }
 
 function normalizePlatformState(raw: Partial<PlatformDatabaseState>): PlatformDatabaseState {
-  const seed = createInitialPlatformState();
   const storesMap: Record<string, StoreTenant> = {};
   if (raw.stores && typeof raw.stores === 'object') {
     for (const [k, v] of Object.entries(raw.stores)) {
@@ -361,13 +358,18 @@ function normalizePlatformState(raw: Partial<PlatformDatabaseState>): PlatformDa
       }
     }
   }
-  if (Object.keys(storesMap).length === 0) {
-    return seed;
+  const keys = Object.keys(storesMap);
+  if (keys.length === 0) {
+    return {
+      stores: {},
+      defaultStoreId: '',
+      updatedAt: Date.now(),
+    };
   }
   const defaultId =
     raw.defaultStoreId && storesMap[raw.defaultStoreId]
       ? raw.defaultStoreId
-      : Object.keys(storesMap)[0];
+      : keys[0];
   return {
     stores: storesMap,
     defaultStoreId: defaultId,
@@ -418,7 +420,13 @@ export function PosProvider({ children }: { children: React.ReactNode }) {
     return first;
   }, [pathname]);
 
-  const activeStoreId = routeStoreId || selectedStoreId || platform.defaultStoreId;
+  const firstStoreId = useMemo(() => Object.keys(platform.stores)[0] || '', [platform.stores]);
+  const candidateStoreId = routeStoreId || selectedStoreId || platform.defaultStoreId;
+  const activeStoreId = routeStoreId
+    ? routeStoreId
+    : platform.stores[candidateStoreId]
+    ? candidateStoreId
+    : firstStoreId;
   const activeStore = platform.stores[activeStoreId] ?? null;
   const storeNotFound = Boolean(hydrated && routeStoreId && !platform.stores[routeStoreId]);
   const db = useMemo(
@@ -433,7 +441,6 @@ export function PosProvider({ children }: { children: React.ReactNode }) {
   activeStoreIdRef.current = activeStoreId;
   const dbRef = useRef<PosDatabaseState>(db);
   dbRef.current = db;
-  const legacyMigratedRef = useRef(false);
 
   const setActiveStoreId = useCallback((storeId: string) => {
     setSelectedStoreId(storeId);
@@ -513,27 +520,11 @@ export function PosProvider({ children }: { children: React.ReactNode }) {
       (remoteStores) => {
         const keys = Object.keys(remoteStores);
         if (keys.length === 0) {
-          if (!legacyMigratedRef.current) {
-            legacyMigratedRef.current = true;
-            void fetchLegacyMainStateOnce()
-              .then((legacy) => {
-                const base = createInitialPlatformState();
-                const target = base.stores[DEFAULT_STORE_ID];
-                if (legacy) {
-                  target.db = normalizePosState(legacy);
-                }
-                void pushStoreTenantRemote(target);
-                void pushPlatformMetaRemote({
-                  defaultStoreId: DEFAULT_STORE_ID,
-                  storeIds: [DEFAULT_STORE_ID],
-                  updatedAt: Date.now(),
-                });
-              })
-              .catch(() => {
-                const seedStore = createInitialPlatformState().stores[DEFAULT_STORE_ID];
-                void pushStoreTenantRemote(seedStore);
-              });
-          }
+          setPlatform({
+            stores: {},
+            defaultStoreId: '',
+            updatedAt: Date.now(),
+          });
           return;
         }
         setPlatform((prev) => {
@@ -541,14 +532,13 @@ export function PosProvider({ children }: { children: React.ReactNode }) {
           for (const [id, st] of Object.entries(remoteStores)) {
             normalizedStores[id] = normalizeStoreTenant(st, id);
           }
+          const nextDefault =
+            normalizedStores[prev.defaultStoreId]
+              ? prev.defaultStoreId
+              : keys[0];
           const next: PlatformDatabaseState = {
             stores: normalizedStores,
-            defaultStoreId:
-              normalizedStores[prev.defaultStoreId]
-                ? prev.defaultStoreId
-                : normalizedStores[DEFAULT_STORE_ID]
-                ? DEFAULT_STORE_ID
-                : keys[0],
+            defaultStoreId: nextDefault,
             updatedAt: Date.now(),
           };
           platformRef.current = next;
@@ -626,9 +616,10 @@ export function PosProvider({ children }: { children: React.ReactNode }) {
 
   const commitStore = useCallback(
     (storeId: string, updater: (prev: StoreTenant) => StoreTenant) => {
-      let updatedStore!: StoreTenant;
+      let updatedStore: StoreTenant | null = null;
       commitPlatform((prev) => {
-        const currentStore = prev.stores[storeId] ?? createInitialPlatformState().stores[DEFAULT_STORE_ID];
+        const currentStore = prev.stores[storeId];
+        if (!storeId || !currentStore) return prev;
         updatedStore = updater(currentStore);
         return {
           ...prev,
@@ -639,7 +630,7 @@ export function PosProvider({ children }: { children: React.ReactNode }) {
           updatedAt: Date.now(),
         };
       }, storeId);
-      return updatedStore;
+      return updatedStore as unknown as StoreTenant;
     },
     [commitPlatform]
   );
@@ -647,6 +638,7 @@ export function PosProvider({ children }: { children: React.ReactNode }) {
   const commitState = useCallback(
     (updater: (prev: PosDatabaseState) => PosDatabaseState) => {
       const sid = activeStoreIdRef.current;
+      if (!sid || !platformRef.current.stores[sid]) return dbRef.current;
       const store = commitStore(sid, (prevStore) => ({
         ...prevStore,
         db: updater(prevStore.db),
@@ -757,7 +749,6 @@ export function PosProvider({ children }: { children: React.ReactNode }) {
       storeName: string;
       storeCode: string;
       password: string;
-      copyDefaultMenu?: boolean;
     }): StoreTenant => {
       const cleanId =
         input.id
@@ -769,11 +760,10 @@ export function PosProvider({ children }: { children: React.ReactNode }) {
         : cleanId;
       const newStore = createStoreTenantSeed({
         id: uniqueId,
-        storeName: input.storeName.trim() || '新開幕門市',
+        storeName: input.storeName.trim() || '新門市',
         storeCode: input.storeCode.trim() || uniqueId.toUpperCase(),
         password: input.password.trim() || '1234',
         onboardingCompleted: false,
-        emptyMenu: input.copyDefaultMenu === false,
       });
 
       commitPlatform(
@@ -783,14 +773,42 @@ export function PosProvider({ children }: { children: React.ReactNode }) {
             ...prev.stores,
             [newStore.id]: newStore,
           },
+          defaultStoreId: prev.defaultStoreId || newStore.id,
           updatedAt: Date.now(),
         }),
         newStore.id
       );
 
+      setActiveStoreId(newStore.id);
       return newStore;
     },
-    [commitPlatform]
+    [commitPlatform, setActiveStoreId]
+  );
+
+  const deleteStoreTenant = useCallback(
+    (storeId: string) => {
+      commitPlatform((prev) => {
+        const nextStores = { ...prev.stores };
+        delete nextStores[storeId];
+        const remainingIds = Object.keys(nextStores);
+        return {
+          ...prev,
+          stores: nextStores,
+          defaultStoreId:
+            prev.defaultStoreId === storeId ? remainingIds[0] || '' : prev.defaultStoreId,
+          updatedAt: Date.now(),
+        };
+      });
+      if (isFirebaseConfigured()) {
+        void deleteStoreTenantRemote(storeId).catch(() => undefined);
+      }
+      if (selectedStoreId === storeId) {
+        const nextId =
+          Object.keys(platformRef.current.stores).find((k) => k !== storeId) || '';
+        setActiveStoreId(nextId);
+      }
+    },
+    [commitPlatform, selectedStoreId, setActiveStoreId]
   );
 
   const updateStoreMeta = useCallback(
@@ -2171,14 +2189,14 @@ export function PosProvider({ children }: { children: React.ReactNode }) {
 
   const resetDemoData = useCallback(() => {
     const sid = activeStoreIdRef.current;
+    if (!sid || !platformRef.current.stores[sid]) return;
     const current = platformRef.current.stores[sid];
     const fresh = createStoreTenantSeed({
       id: sid,
-      storeName: current?.db.settings.storeName || '金山隆蒜味肉羹',
-      storeCode: current?.storeCode || 'JSH01',
-      password: current?.storePasswordHint || '1234',
-      onboardingCompleted: true,
-      emptyMenu: false,
+      storeName: current.db.settings.storeName,
+      storeCode: current.storeCode,
+      password: current.storePasswordHint || '1234',
+      onboardingCompleted: false,
     });
     commitStore(sid, () => fresh);
     setCurrentEmployeeId(null);
@@ -2206,6 +2224,7 @@ export function PosProvider({ children }: { children: React.ReactNode }) {
     verifyManagerPattern,
     lockSystem,
     createStoreTenant,
+    deleteStoreTenant,
     updateStoreMeta,
     updateStoreLineConfig,
     updateStoreFloorplan,

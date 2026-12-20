@@ -36,6 +36,7 @@ export function MenuManagerPanel({ manager, onNotify }: MenuManagerPanelProps) {
     name: '',
     categoryId: '',
     description: '',
+    imageUrl: '',
     price: 60,
     redeemPoints: 0,
     stock: 30,
@@ -78,6 +79,7 @@ export function MenuManagerPanel({ manager, onNotify }: MenuManagerPanelProps) {
       name: '',
       categoryId: sortedCategories[0]?.id || '',
       description: '',
+      imageUrl: '',
       price: 60,
       redeemPoints: 0,
       stock: 50,
@@ -94,6 +96,7 @@ export function MenuManagerPanel({ manager, onNotify }: MenuManagerPanelProps) {
       name: p.name,
       categoryId: p.categoryId,
       description: p.description || '',
+      imageUrl: p.imageUrl || '',
       price: p.price,
       redeemPoints: p.redeemPoints || 0,
       stock: p.stock,
@@ -572,9 +575,55 @@ export function MenuManagerPanel({ manager, onNotify }: MenuManagerPanelProps) {
                 type="text"
                 value={prodForm.description}
                 onChange={(e) => setProdForm((p) => ({ ...p, description: e.target.value }))}
-                placeholder="例如：手切溫體豬赤肉搭現磨生蒜..."
+                placeholder="輸入商品口感、份量或特色說明..."
                 className="w-full min-h-[42px] px-3 rounded-2xl bg-cream-50 border border-stone-200 text-sm"
               />
+            </div>
+
+            <div>
+              <label className="block text-xs font-bold text-espresso-700 mb-1">
+                餐點照片網址（選填，用於顧客 LINE 點餐頁縮圖）
+              </label>
+              <div className="flex items-center gap-2">
+                <input
+                  type="url"
+                  value={prodForm.imageUrl}
+                  onChange={(e) => setProdForm((p) => ({ ...p, imageUrl: e.target.value }))}
+                  placeholder="https://... 或右側上傳壓縮圖片"
+                  className="flex-1 min-h-[42px] px-3 rounded-2xl bg-cream-50 border border-stone-200 text-xs font-mono"
+                />
+                <label className="min-h-[42px] px-3 rounded-2xl bg-cream-100 hover:bg-cream-200 text-espresso-800 text-xs font-bold flex items-center cursor-pointer shrink-0">
+                  上傳圖
+                  <input
+                    type="file"
+                    accept="image/*"
+                    className="hidden"
+                    onChange={(e) => {
+                      const f = e.target.files?.[0];
+                      if (!f) return;
+                      const reader = new FileReader();
+                      reader.onload = () => {
+                        const img = new Image();
+                        img.onload = () => {
+                          const c = document.createElement('canvas');
+                          const max = 360;
+                          const ratio = Math.min(max / img.width, max / img.height, 1);
+                          c.width = Math.round(img.width * ratio);
+                          c.height = Math.round(img.height * ratio);
+                          c.getContext('2d')?.drawImage(img, 0, 0, c.width, c.height);
+                          setProdForm((p) => ({
+                            ...p,
+                            imageUrl: c.toDataURL('image/jpeg', 0.78),
+                          }));
+                        };
+                        img.src = String(reader.result);
+                      };
+                      reader.readAsDataURL(f);
+                      e.target.value = '';
+                    }}
+                  />
+                </label>
+              </div>
             </div>
 
             <div>

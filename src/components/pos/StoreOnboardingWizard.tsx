@@ -44,10 +44,10 @@ export function StoreOnboardingWizard() {
   const [storePassword, setStorePassword] = useState('');
 
   // Step 2: Manager Setup
-  const [mgrName, setMgrName] = useState('店長');
+  const [mgrName, setMgrName] = useState('');
   const [mgrTitle, setMgrTitle] = useState('門市店長');
-  const [mgrPin, setMgrPin] = useState('0000');
-  const [mgrPattern, setMgrPattern] = useState('0-3-6-7-8');
+  const [mgrPin, setMgrPin] = useState('');
+  const [mgrPattern, setMgrPattern] = useState('');
   const [mgrLineUserId, setMgrLineUserId] = useState(
     activeStore?.lineConfig.managerLineUserId || ''
   );
@@ -62,16 +62,7 @@ export function StoreOnboardingWizard() {
   const [cashDrawerEnabled, setCashDrawerEnabled] = useState(false);
 
   // Step 4: Staff Setup
-  const [staffList, setStaffList] = useState<StaffDraft[]>([
-    {
-      name: '早班夥伴',
-      title: '外場店員',
-      pin: '1111',
-      pattern: '0-1-2-5-8',
-      lineUserId: '',
-      lineBindCode: `BIND-EMP1-${(activeStore?.id || 'STORE').toUpperCase()}`,
-    },
-  ]);
+  const [staffList, setStaffList] = useState<StaffDraft[]>([]);
   const [editingStaffIdx, setEditingStaffIdx] = useState(0);
 
   if (!activeStore) return null;
@@ -80,7 +71,7 @@ export function StoreOnboardingWizard() {
     ? `https://line.me/R/ti/p/${encodeURIComponent(activeStore.lineConfig.oaBasicId)}`
     : typeof window !== 'undefined'
     ? `${window.location.origin}/${activeStore.id}/liff?tab=member`
-    : `https://pos.terry0215.com/${activeStore.id}/liff?tab=member`;
+    : `/${activeStore.id}/liff?tab=member`;
 
   const handleStep1Submit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -123,12 +114,12 @@ export function StoreOnboardingWizard() {
         lineBindCode: mgrBindCode,
       },
       staff: staffList
-        .filter((s) => s.name.trim().length > 0)
+        .filter((s) => s.name.trim().length > 0 && s.pin.trim().length >= 4 && s.pattern.split('-').length >= 4)
         .map((s) => ({
           name: s.name,
           title: s.title,
-          pin: s.pin || '1111',
-          pattern: s.pattern || '0-1-2-5-8',
+          pin: s.pin,
+          pattern: s.pattern,
           lineUserId: s.lineUserId.trim() || undefined,
           lineBindCode: s.lineBindCode,
         })),
@@ -194,7 +185,7 @@ export function StoreOnboardingWizard() {
               </div>
               <p>
                 本門市代碼：<span className="font-mono font-bold">{activeStore.storeCode}</span>
-                （測試密碼：{activeStore.storePasswordHint || '1234'}）
+                （請向管理員確認首次開通密碼）
               </p>
             </div>
 
@@ -411,10 +402,10 @@ export function StoreOnboardingWizard() {
                   setStaffList((prev) => [
                     ...prev,
                     {
-                      name: `店員 ${nextIdx}`,
+                      name: '',
                       title: '門市夥伴',
-                      pin: String(1110 + nextIdx),
-                      pattern: '0-1-2-5-8',
+                      pin: '',
+                      pattern: '',
                       lineUserId: '',
                       lineBindCode: `BIND-EMP${nextIdx}-${activeStore.id.toUpperCase()}`,
                     },
@@ -428,7 +419,11 @@ export function StoreOnboardingWizard() {
               </button>
             </div>
 
-            {currentStaff && (
+                    {staffList.length === 0 ? (
+              <div className="rounded-2xl bg-cream-50 border border-dashed border-stone-300 p-5 text-center text-xs text-espresso-500">
+                尚未新增其他店員。可點擊右上方「新增一位員工」，或直接點擊下方按鈕完成開通（日後也可於「設定 → 員工與門市」新增）。
+              </div>
+            ) : currentStaff && (
               <div className="rounded-3xl bg-cream-50 border border-stone-200 p-4 space-y-4">
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <div>
@@ -503,7 +498,7 @@ export function StoreOnboardingWizard() {
                       placeholder="貼上此員工 LINE User ID（選填）"
                       className="w-full min-h-[38px] px-3 rounded-xl border border-stone-200 bg-cream-50 text-xs font-mono"
                     />
-                    {staffList.length > 1 && (
+                    {staffList.length > 0 && (
                       <button
                         type="button"
                         onClick={() => {

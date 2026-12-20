@@ -6,9 +6,14 @@ export interface StoreLineCredentials {
   channelSecret?: string;
   channelAccessToken?: string;
   liffId?: string;
+  oaBasicId?: string;
   managerLineUserId?: string;
   preBindRichMenuId?: string;
   postBindRichMenuId?: string;
+  preBindRichMenuJson?: string;
+  postBindRichMenuJson?: string;
+  preBindImageDataUrl?: string;
+  postBindImageDataUrl?: string;
 }
 
 const tokenCache = new Map<string, { token: string; expiresAt: number }>();
@@ -226,18 +231,74 @@ export async function linkUserRichMenu(
   return { ok: true };
 }
 
+function decodeRichMenuImageDataUrl(
+  dataUrl: string | undefined,
+  fallbackMode: 'pre_bind' | 'post_bind'
+): { buffer: Buffer; contentType: 'image/png' | 'image/jpeg' } {
+  if (dataUrl && dataUrl.startsWith('data:image/')) {
+    const match = /^data:(image\/(?:png|jpeg|jpg));base64,(.+)$/i.exec(dataUrl.trim());
+    if (match) {
+      const mime = match[1].toLowerCase() === 'image/png' ? 'image/png' : 'image/jpeg';
+      return {
+        buffer: Buffer.from(match[2], 'base64'),
+        contentType: mime,
+      };
+    }
+  }
+  return {
+    buffer: generateRichMenuPng(fallbackMode),
+    contentType: 'image/png',
+  };
+}
+
+function parseCustomRichMenuJson(
+  rawJson: string | undefined,
+  fallbackPayload: Record<string, unknown>,
+  vars: { liffOrderUrl: string; liffMemberUrl: string }
+): Record<string, unknown> {
+  if (!rawJson || !rawJson.trim()) {
+    return fallbackPayload;
+  }
+  const replaced = rawJson
+    .replaceAll('{{LIFF_ORDER_URL}}', vars.liffOrderUrl)
+    .replaceAll('{{LIFF_MEMBER_URL}}', vars.liffMemberUrl);
+  const parsed = JSON.parse(replaced) as Record<string, unknown>;
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    throw new Error('圖文選單 JSON 格式必須為物件');
+  }
+  const size = parsed.size as { width?: unknown; height?: unknown } | undefined;
+  if (!size || typeof size.width !== 'number' || typeof size.height !== 'number') {
+    throw new Error('圖文選單 JSON 缺少有效的 size.width / size.height');
+  }
+  if (!Array.isArray(parsed.areas) || parsed.areas.length === 0) {
+    throw new Error('圖文選單 JSON 至少需包含 1 個 areas 點擊熱區');
+  }
+  return {
+    ...parsed,
+    selected: typeof parsed.selected === 'boolean' ? parsed.selected : true,
+    name: String(parsed.name || fallbackPayload.name || 'WarmPOS Rich Menu').slice(0, 300),
+    chatBarText: String(parsed.chatBarText || fallbackPayload.chatBarText || '選單').slice(0, 14),
+  };
+}
+
 async function createAndUploadRichMenu(
   token: string,
   menuPayload: Record<string, unknown>,
-  pngBuffer: Buffer
+  imageBuffer: Buffer,
+  contentType: 'image/png' | 'image/jpeg' = 'image/png'
 ): Promise<string> {
+  const safePayload = {
+    ...menuPayload,
+    chatBarText: String(menuPayload.chatBarText || '選單').slice(0, 14),
+    name: String(menuPayload.name || 'Rich Menu').slice(0, 300),
+  };
   const createRes = await fetch('https://api.line.me/v2/bot/richmenu', {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
       Authorization: `Bearer ${token}`,
     },
-    body: JSON.stringify(menuPayload),
+    body: JSON.stringify(safePayload),
   });
   if (!createRes.ok) {
     throw new Error(`Create richmenu failed: ${createRes.status} ${await createRes.text()}`);
@@ -249,10 +310,10 @@ async function createAndUploadRichMenu(
     {
       method: 'POST',
       headers: {
-        'Content-Type': 'image/png',
+        'Content-Type': contentType,
         Authorization: `Bearer ${token}`,
       },
-      body: new Uint8Array(pngBuffer),
+      body: new Uint8Array(imageBuffer),
     }
   );
   if (!uploadRes.ok) {
@@ -268,55 +329,79 @@ export async function setupStoreRichMenus(options: {
   storeName: string;
   liffOrderUrl: string;
   liffMemberUrl: string;
+  preBindRichMenuJson?: string;
+  postBindRichMenuJson?: string;
+  preBindImageDataUrl?: string;
+  postBindImageDataUrl?: string;
 }): Promise<{ preBindRichMenuId: string; postBindRichMenuId: string }> {
+  const defaultPrePayload = {
+    size: { width: 1200, height: 405 },
+    selected: true,
+    name: `${options.storeName} - 加入會員圖文選單`.slice(0, 300),
+    chatBarText: '加入 LINE 會員',
+    areas: [
+      {
+        bounds: { x: 0, y: 0, width: 1200, height: 405 },
+        action: {
+          type: 'uri',
+          label: '加入會員綁定',
+          uri: options.liffMemberUrl,
+        },
+      },
+    ],
+  };
+
+  const defaultPostPayload = {
+    size: { width: 1200, height: 405 },
+    selected: true,
+    name: `${options.storeName} - 外帶點餐與會員中心`.slice(0, 300),
+    chatBarText: '外帶點餐｜會員中心',
+    areas: [
+      {
+        bounds: { x: 0, y: 0, width: 600, height: 405 },
+        action: {
+          type: 'uri',
+          label: '外帶點餐',
+          uri: options.liffOrderUrl,
+        },
+      },
+      {
+        bounds: { x: 600, y: 0, width: 600, height: 405 },
+        action: {
+          type: 'uri',
+          label: '會員中心',
+          uri: options.liffMemberUrl,
+        },
+      },
+    ],
+  };
+
+  const prePayload = parseCustomRichMenuJson(
+    options.preBindRichMenuJson,
+    defaultPrePayload,
+    { liffOrderUrl: options.liffOrderUrl, liffMemberUrl: options.liffMemberUrl }
+  );
+  const postPayload = parseCustomRichMenuJson(
+    options.postBindRichMenuJson,
+    defaultPostPayload,
+    { liffOrderUrl: options.liffOrderUrl, liffMemberUrl: options.liffMemberUrl }
+  );
+
+  const preImg = decodeRichMenuImageDataUrl(options.preBindImageDataUrl, 'pre_bind');
+  const postImg = decodeRichMenuImageDataUrl(options.postBindImageDataUrl, 'post_bind');
+
   const preMenuId = await createAndUploadRichMenu(
     options.token,
-    {
-      size: { width: 1200, height: 405 },
-      selected: true,
-      name: `${options.storeName} - 加入會員圖文選單`.slice(0, 300),
-      chatBarText: '加入 LINE 會員',
-      areas: [
-        {
-          bounds: { x: 0, y: 0, width: 1200, height: 405 },
-          action: {
-            type: 'uri',
-            label: '加入會員綁定',
-            uri: options.liffMemberUrl,
-          },
-        },
-      ],
-    },
-    generateRichMenuPng('pre_bind')
+    prePayload,
+    preImg.buffer,
+    preImg.contentType
   );
 
   const postMenuId = await createAndUploadRichMenu(
     options.token,
-    {
-      size: { width: 1200, height: 405 },
-      selected: true,
-      name: `${options.storeName} - 外帶點餐與會員中心`.slice(0, 300),
-      chatBarText: '外帶點餐｜會員中心',
-      areas: [
-        {
-          bounds: { x: 0, y: 0, width: 600, height: 405 },
-          action: {
-            type: 'uri',
-            label: '外帶點餐',
-            uri: options.liffOrderUrl,
-          },
-        },
-        {
-          bounds: { x: 600, y: 0, width: 600, height: 405 },
-          action: {
-            type: 'uri',
-            label: '會員中心',
-            uri: options.liffMemberUrl,
-          },
-        },
-      ],
-    },
-    generateRichMenuPng('post_bind')
+    postPayload,
+    postImg.buffer,
+    postImg.contentType
   );
 
   // Set pre-bind menu as default for all new OA followers
