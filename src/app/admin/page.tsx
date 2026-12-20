@@ -148,7 +148,9 @@ export default function SuperAdminPage() {
   };
 
   const origin =
-    typeof window !== 'undefined' ? window.location.origin : 'https://jinshh-pos.vercel.app';
+    typeof window !== 'undefined' && window.location.hostname === 'localhost'
+      ? window.location.origin
+      : 'https://pos.terry0215.com';
 
   const effectiveLiffId = lineDraft.liffId.trim();
   const liffOrderUrl = activeStore

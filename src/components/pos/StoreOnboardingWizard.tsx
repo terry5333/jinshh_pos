@@ -69,9 +69,9 @@ export function StoreOnboardingWizard() {
 
   const oaAddFriendUrl = activeStore.lineConfig.oaBasicId
     ? `https://line.me/R/ti/p/${encodeURIComponent(activeStore.lineConfig.oaBasicId)}`
-    : typeof window !== 'undefined'
+    : typeof window !== 'undefined' && window.location.hostname === 'localhost'
     ? `${window.location.origin}/${activeStore.id}/liff?tab=member`
-    : `/${activeStore.id}/liff?tab=member`;
+    : `https://pos.terry0215.com/${activeStore.id}/liff?tab=member`;
 
   const handleStep1Submit = (e: React.FormEvent) => {
     e.preventDefault();

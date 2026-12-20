@@ -17,7 +17,10 @@ export async function POST(request: Request) {
     const storeId = body.storeId || 'store';
     const storeName = body.storeName || 'WarmPOS 門市';
     const liffId = body.lineConfig?.liffId?.trim() || process.env.NEXT_PUBLIC_LIFF_ID?.trim();
-    const baseAppUrl = body.origin || 'https://jinshh-pos.vercel.app';
+    const baseAppUrl =
+      body.origin && !body.origin.includes('vercel.app')
+        ? body.origin
+        : 'https://pos.terry0215.com';
 
     const liffOrderUrl = liffId
       ? `https://liff.line.me/${liffId}?storeId=${encodeURIComponent(storeId)}&tab=order`

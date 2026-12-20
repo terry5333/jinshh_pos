@@ -132,8 +132,10 @@ export default function SettingPage() {
   const qrBaseUrl = useMemo(() => {
     const liffId = activeStore?.lineConfig.liffId || process.env.NEXT_PUBLIC_LIFF_ID;
     if (liffId) return `https://liff.line.me/${liffId}`;
-    if (typeof window !== 'undefined') return `${window.location.origin}/${activeStoreId}/liff`;
-    return `https://jinshh-pos.vercel.app/${activeStoreId}/liff`;
+    if (typeof window !== 'undefined' && window.location.hostname === 'localhost') {
+      return `${window.location.origin}/${activeStoreId}/liff`;
+    }
+    return `https://pos.terry0215.com/${activeStoreId}/liff`;
   }, [activeStore?.lineConfig.liffId, activeStoreId]);
 
   const analytics = useMemo(() => {
