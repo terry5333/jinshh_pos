@@ -503,6 +503,8 @@ export default function SuperAdminPage() {
                         { label: '店家設定頁', path: `/${activeStore.id}/setting` },
                         { label: 'LINE 顧客外帶點餐', path: `/${activeStore.id}/liff?tab=order` },
                         { label: 'LINE 會員中心綁定', path: `/${activeStore.id}/liff?tab=member` },
+                        { label: 'LINE Login Callback / LIFF Endpoint URL', path: '/liff' },
+                        { label: 'LINE Messaging Webhook URL', path: '/api/line/webhook' },
                       ].map((item) => (
                         <div
                           key={item.path}
@@ -631,6 +633,56 @@ export default function SuperAdminPage() {
                       <Sparkles className="w-4 h-4" />
                       {richMenuBusy ? '部署圖文選單中...' : '儲存並部署至 LINE 圖文選單'}
                     </button>
+                  </div>
+
+                  {/* Quick Copy LINE Developers URLs */}
+                  <div className="rounded-2xl bg-cream-50 border border-stone-200/90 p-4 space-y-2.5">
+                    <div className="text-xs font-extrabold text-espresso-900">
+                      LINE Developers Console 對應網址（一鍵複製）
+                    </div>
+                    <div className="grid grid-cols-1 md:grid-cols-3 gap-2.5">
+                      {[
+                        {
+                          label: 'LINE Login Callback URL',
+                          hint: '貼至 LINE Login → Callback URL',
+                          url: `${origin}/liff`,
+                        },
+                        {
+                          label: 'LIFF Endpoint URL',
+                          hint: '貼至 LINE Login → LIFF → Endpoint URL',
+                          url: `${origin}/liff`,
+                        },
+                        {
+                          label: 'Messaging API Webhook URL',
+                          hint: '貼至 Messaging API → Webhook URL',
+                          url: `${origin}/api/line/webhook`,
+                        },
+                      ].map((entry) => (
+                        <div
+                          key={entry.label}
+                          className="p-3 rounded-xl bg-white border border-stone-200 flex items-center justify-between gap-2"
+                        >
+                          <div className="min-w-0">
+                            <div className="text-[11px] font-bold text-espresso-900">
+                              {entry.label}
+                            </div>
+                            <div className="text-[10px] text-espresso-400">{entry.hint}</div>
+                            <div className="text-[11px] font-mono text-amberwarm-700 truncate mt-0.5">
+                              {entry.url}
+                            </div>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => copyText(entry.url, entry.label)}
+                            className="min-h-[34px] px-2.5 rounded-lg bg-cream-100 hover:bg-cream-200 text-espresso-900 text-xs font-bold flex items-center gap-1 shrink-0 cursor-pointer"
+                            aria-label={`複製 ${entry.label}`}
+                          >
+                            <Copy className="w-3.5 h-3.5" />
+                            複製
+                          </button>
+                        </div>
+                      ))}
+                    </div>
                   </div>
 
                   <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
