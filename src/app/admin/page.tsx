@@ -71,6 +71,16 @@ export default function SuperAdminPage() {
   const [richMenuBusy, setRichMenuBusy] = useState(false);
   const [testLinkUid, setTestLinkUid] = useState('');
   const [testLinkBusy, setTestLinkBusy] = useState(false);
+  const [lineDiagResult, setLineDiagResult] = useState<{
+    ok: boolean;
+    message: string;
+    detail?: {
+      defaultRichMenuId?: string | null;
+      userRichMenuId?: string | null;
+      userProfileName?: string;
+      richMenus?: Array<{ richMenuId: string; name: string; chatBarText: string }>;
+    };
+  } | null>(null);
   const [toast, setToast] = useState<string | null>(null);
 
   const [metaDraft, setMetaDraft] = useState({
@@ -101,7 +111,8 @@ export default function SuperAdminPage() {
       storeCode: activeStore.storeCode,
       password: activeStore.storePasswordHint || '',
     });
-  }, [activeStore]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeStore?.id]);
 
   const adminActor: Employee = currentEmployee ??
     activeStore?.db.employees[0] ?? {
@@ -174,7 +185,9 @@ export default function SuperAdminPage() {
         error?: string;
       };
       if (!res.ok) {
-        notify(`Rich Menu 部署失敗：${data.error || '未知錯誤'}`);
+        const msg = `Rich Menu 部署失敗：${data.error || '未知錯誤'}`;
+        setLineDiagResult({ ok: false, message: msg });
+        notify(msg);
         return;
       }
       updateStoreLineConfig(activeStore.id, {
@@ -183,13 +196,16 @@ export default function SuperAdminPage() {
         postBindRichMenuId: data.postBindRichMenuId,
         richMenuSyncedAt: Date.now(),
       });
-      notify(
+      const okMsg =
         data.mode === 'live'
-          ? '已透過 LINE Messaging API 建立並部署雙組圖文選單！'
-          : '已產生 Mock 圖文選單組（加入真實 Token 後點擊可同步至 LINE OA）'
-      );
+          ? `已部署至 LINE OA！綁定前 ID：${data.preBindRichMenuId}｜綁定後 ID：${data.postBindRichMenuId}`
+          : '目前為 Mock 模式（未填入真實 LINE Token / Secret），僅產生模擬 ID。';
+      setLineDiagResult({ ok: data.mode === 'live', message: okMsg });
+      notify(okMsg);
     } catch (err) {
-      notify(`部署失敗：${err instanceof Error ? err.message : '網路錯誤'}`);
+      const msg = `部署失敗：${err instanceof Error ? err.message : '網路錯誤'}`;
+      setLineDiagResult({ ok: false, message: msg });
+      notify(msg);
     } finally {
       setRichMenuBusy(false);
     }
@@ -200,10 +216,13 @@ export default function SuperAdminPage() {
     notify(`已複製${label}`);
   };
 
-  const handleTestRichMenuLink = async (action: 'link_post' | 'link_pre' | 'unlink') => {
+  const handleTestRichMenuLink = async (
+    action: 'inspect' | 'link_post' | 'link_pre' | 'unlink'
+  ) => {
     if (!activeStore) return;
     const uid = (testLinkUid || lineDraft.managerLineUserId).trim();
-    if (!uid) {
+    if (action !== 'inspect' && !uid) {
+      setLineDiagResult({ ok: false, message: '請先填入要測試的 LINE User ID' });
       notify('請先填入要測試的 LINE User ID');
       return;
     }
@@ -221,14 +240,32 @@ export default function SuperAdminPage() {
           },
         }),
       });
-      const data = (await res.json()) as { message?: string; error?: string };
+      const data = (await res.json()) as {
+        message?: string;
+        error?: string;
+        status?: {
+          defaultRichMenuId?: string | null;
+          userRichMenuId?: string | null;
+          userProfileName?: string;
+          richMenus?: Array<{ richMenuId: string; name: string; chatBarText: string }>;
+        };
+      };
       if (!res.ok) {
-        notify(data.error || '圖文選單測試切換失敗');
+        const errMsg = data.error || '圖文選單測試切換失敗';
+        setLineDiagResult({ ok: false, message: errMsg });
+        notify(errMsg);
         return;
       }
+      setLineDiagResult({
+        ok: true,
+        message: data.message || '操作成功',
+        detail: data.status,
+      });
       notify(data.message || '操作成功');
     } catch (err) {
-      notify(`測試失敗：${err instanceof Error ? err.message : '網路錯誤'}`);
+      const msg = `測試失敗：${err instanceof Error ? err.message : '網路錯誤'}`;
+      setLineDiagResult({ ok: false, message: msg });
+      notify(msg);
     } finally {
       setTestLinkBusy(false);
     }
@@ -720,6 +757,14 @@ export default function SuperAdminPage() {
                         <button
                           type="button"
                           disabled={testLinkBusy}
+                          onClick={() => void handleTestRichMenuLink('inspect')}
+                          className="min-h-[40px] px-3.5 rounded-xl bg-espresso-900 text-white text-xs font-bold disabled:opacity-50 cursor-pointer"
+                        >
+                          查詢 LINE 目前選單狀態
+                        </button>
+                        <button
+                          type="button"
+                          disabled={testLinkBusy}
                           onClick={() => void handleTestRichMenuLink('link_post')}
                           className="min-h-[40px] px-3.5 rounded-xl bg-amberwarm-600 text-white text-xs font-bold disabled:opacity-50 cursor-pointer"
                         >
@@ -742,6 +787,36 @@ export default function SuperAdminPage() {
                           重設為預設選單
                         </button>
                       </div>
+
+                      {lineDiagResult && (
+                        <div
+                          className={`rounded-xl p-3 text-xs space-y-1.5 border ${
+                            lineDiagResult.ok
+                              ? 'bg-emerald-50 border-emerald-200 text-emerald-900'
+                              : 'bg-red-50 border-red-200 text-red-800'
+                          }`}
+                        >
+                          <div className="font-bold leading-relaxed">{lineDiagResult.message}</div>
+                          {lineDiagResult.detail?.richMenus && lineDiagResult.detail.richMenus.length > 0 && (
+                            <div className="pt-1 border-t border-black/10 space-y-0.5 font-mono text-[11px]">
+                              <div className="font-sans font-bold opacity-80">
+                                LINE 官方帳號現有 Rich Menu 清單：
+                              </div>
+                              {lineDiagResult.detail.richMenus.map((rm) => (
+                                <div key={rm.richMenuId} className="truncate">
+                                  • {rm.richMenuId} | {rm.name} ({rm.chatBarText})
+                                  {rm.richMenuId === lineDiagResult.detail?.defaultRichMenuId
+                                    ? ' [預設]'
+                                    : ''}
+                                  {rm.richMenuId === lineDiagResult.detail?.userRichMenuId
+                                    ? ' [該帳號目前顯示]'
+                                    : ''}
+                                </div>
+                              ))}
+                            </div>
+                          )}
+                        </div>
+                      )}
                     </div>
                   </div>
                 </div>

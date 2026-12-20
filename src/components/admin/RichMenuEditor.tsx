@@ -216,6 +216,14 @@ function buildPresetJson(
   );
 }
 
+function exportCompactJpeg(canvas: HTMLCanvasElement, maxChars = 220_000): string {
+  for (const q of [0.76, 0.62, 0.48, 0.35]) {
+    const url = canvas.toDataURL('image/jpeg', q);
+    if (url.length <= maxChars) return url;
+  }
+  return canvas.toDataURL('image/jpeg', 0.3);
+}
+
 function renderRichMenuCanvas(parsed: ParsedRichMenu, storeName: string): string {
   const targetW = parsed.size.width || 2500;
   const targetH = parsed.size.height || 843;
@@ -294,7 +302,7 @@ function renderRichMenuCanvas(parsed: ParsedRichMenu, storeName: string): string
     ctx.strokeRect(area.bounds.x, area.bounds.y, area.bounds.width, area.bounds.height);
   });
 
-  return canvas.toDataURL('image/jpeg', 0.86);
+  return exportCompactJpeg(canvas);
 }
 
 export function RichMenuEditor({
@@ -377,7 +385,7 @@ export function RichMenuEditor({
         const drawW = img.width * scale;
         const drawH = img.height * scale;
         ctx.drawImage(img, (targetW - drawW) / 2, (targetH - drawH) / 2, drawW, drawH);
-        const compressed = canvas.toDataURL('image/jpeg', 0.84);
+        const compressed = exportCompactJpeg(canvas);
         setActiveImage(compressed);
         onNotify(`已上傳並自動裁切圖片為 ${targetW}×${targetH}`);
       };

@@ -120,53 +120,65 @@ function pngChunk(type: string, data: Buffer): Buffer {
 }
 
 /**
- * Generates a clean 1200x405 PNG banner matching LINE Rich Menu aspect ratio
- * (supports 1-button "Join Member" or 2-button "Order | Member Center" split).
+ * Generates a clean PNG banner matching the declared LINE Rich Menu dimensions.
  */
-export function generateRichMenuPng(mode: 'pre_bind' | 'post_bind'): Buffer {
-  const width = 1200;
-  const height = 405;
+export function generateRichMenuPng(
+  mode: 'pre_bind' | 'post_bind',
+  width = 1200,
+  height = 405
+): Buffer {
   const stride = 1 + width * 3;
   const raw = Buffer.alloc(stride * height);
+  const borderW = Math.max(12, Math.round(width * 0.015));
+  const halfX = Math.round(width / 2);
 
   for (let y = 0; y < height; y++) {
     const rowStart = y * stride;
     raw[rowStart] = 0; // PNG filter: None
     for (let x = 0; x < width; x++) {
       const idx = rowStart + 1 + x * 3;
-      const border = x < 18 || x >= width - 18 || y < 18 || y >= height - 18;
+      const border = x < borderW || x >= width - borderW || y < borderW || y >= height - borderW;
 
       if (mode === 'pre_bind') {
         if (border) {
           raw[idx] = 248;
           raw[idx + 1] = 245;
           raw[idx + 2] = 240;
-        } else if (x > 90 && x < width - 90 && y > 80 && y < height - 80) {
-          // Warm Amber accent card
+        } else if (
+          x > width * 0.08 &&
+          x < width * 0.92 &&
+          y > height * 0.2 &&
+          y < height * 0.8
+        ) {
           raw[idx] = 217;
           raw[idx + 1] = 119;
           raw[idx + 2] = 6;
         } else {
-          // Deep Espresso surface
           raw[idx] = 44;
           raw[idx + 1] = 34;
           raw[idx + 2] = 30;
         }
       } else {
-        const isDivider = Math.abs(x - 600) <= 6;
+        const isDivider = Math.abs(x - halfX) <= Math.max(4, Math.round(width * 0.004));
         if (border || isDivider) {
           raw[idx] = 248;
           raw[idx + 1] = 245;
           raw[idx + 2] = 240;
-        } else if (x < 600) {
-          // Left half: Takeout Order (Warm Amber / Gold)
-          const inner = x > 60 && x < 540 && y > 65 && y < height - 65;
+        } else if (x < halfX) {
+          const inner =
+            x > width * 0.05 &&
+            x < halfX - width * 0.05 &&
+            y > height * 0.16 &&
+            y < height * 0.84;
           raw[idx] = inner ? 217 : 180;
           raw[idx + 1] = inner ? 119 : 83;
           raw[idx + 2] = inner ? 6 : 9;
         } else {
-          // Right half: Member Center (Dark Espresso)
-          const inner = x > 660 && x < 1140 && y > 65 && y < height - 65;
+          const inner =
+            x > halfX + width * 0.05 &&
+            x < width * 0.95 &&
+            y > height * 0.16 &&
+            y < height * 0.84;
           raw[idx] = inner ? 68 : 44;
           raw[idx + 1] = inner ? 54 : 34;
           raw[idx + 2] = inner ? 48 : 30;
@@ -248,9 +260,80 @@ export async function unlinkUserRichMenu(
   return { ok: true };
 }
 
+export async function inspectLineRichMenus(
+  token: string,
+  userId?: string
+): Promise<{
+  defaultRichMenuId: string | null;
+  richMenus: Array<{ richMenuId: string; name: string; chatBarText: string }>;
+  userRichMenuId: string | null;
+  userRichMenuError?: string;
+  userProfileName?: string;
+  userProfileError?: string;
+}> {
+  const headers = { Authorization: `Bearer ${token}` };
+
+  const [listRes, defaultRes] = await Promise.all([
+    fetch('https://api.line.me/v2/bot/richmenu/list', { headers }),
+    fetch('https://api.line.me/v2/bot/user/all/richmenu', { headers }),
+  ]);
+
+  let richMenus: Array<{ richMenuId: string; name: string; chatBarText: string }> = [];
+  if (listRes.ok) {
+    const listData = (await listRes.json()) as {
+      richmenus?: Array<{ richMenuId: string; name: string; chatBarText: string }>;
+    };
+    richMenus = listData.richmenus ?? [];
+  }
+
+  let defaultRichMenuId: string | null = null;
+  if (defaultRes.ok) {
+    const defData = (await defaultRes.json()) as { richMenuId?: string };
+    defaultRichMenuId = defData.richMenuId ?? null;
+  }
+
+  let userRichMenuId: string | null = null;
+  let userRichMenuError: string | undefined;
+  let userProfileName: string | undefined;
+  let userProfileError: string | undefined;
+
+  if (userId?.trim()) {
+    const uid = encodeURIComponent(userId.trim());
+    const [userMenuRes, profileRes] = await Promise.all([
+      fetch(`https://api.line.me/v2/bot/user/${uid}/richmenu`, { headers }),
+      fetch(`https://api.line.me/v2/bot/profile/${uid}`, { headers }),
+    ]);
+
+    if (userMenuRes.ok) {
+      const um = (await userMenuRes.json()) as { richMenuId?: string };
+      userRichMenuId = um.richMenuId ?? null;
+    } else if (userMenuRes.status !== 404) {
+      userRichMenuError = `${userMenuRes.status} ${await userMenuRes.text()}`;
+    }
+
+    if (profileRes.ok) {
+      const prof = (await profileRes.json()) as { displayName?: string };
+      userProfileName = prof.displayName;
+    } else {
+      userProfileError = `${profileRes.status} ${await profileRes.text()}`;
+    }
+  }
+
+  return {
+    defaultRichMenuId,
+    richMenus,
+    userRichMenuId,
+    userRichMenuError,
+    userProfileName,
+    userProfileError,
+  };
+}
+
 function decodeRichMenuImageDataUrl(
   dataUrl: string | undefined,
-  fallbackMode: 'pre_bind' | 'post_bind'
+  fallbackMode: 'pre_bind' | 'post_bind',
+  width: number,
+  height: number
 ): { buffer: Buffer; contentType: 'image/png' | 'image/jpeg' } {
   if (dataUrl && dataUrl.startsWith('data:image/')) {
     const match = /^data:(image\/(?:png|jpeg|jpg));base64,(.+)$/i.exec(dataUrl.trim());
@@ -263,7 +346,7 @@ function decodeRichMenuImageDataUrl(
     }
   }
   return {
-    buffer: generateRichMenuPng(fallbackMode),
+    buffer: generateRichMenuPng(fallbackMode, width, height),
     contentType: 'image/png',
   };
 }
@@ -352,13 +435,13 @@ export async function setupStoreRichMenus(options: {
   postBindImageDataUrl?: string;
 }): Promise<{ preBindRichMenuId: string; postBindRichMenuId: string }> {
   const defaultPrePayload = {
-    size: { width: 1200, height: 405 },
+    size: { width: 2500, height: 843 },
     selected: true,
     name: `${options.storeName} - 加入會員圖文選單`.slice(0, 300),
     chatBarText: '加入 LINE 會員',
     areas: [
       {
-        bounds: { x: 0, y: 0, width: 1200, height: 405 },
+        bounds: { x: 0, y: 0, width: 2500, height: 843 },
         action: {
           type: 'uri',
           label: '加入會員綁定',
@@ -369,13 +452,13 @@ export async function setupStoreRichMenus(options: {
   };
 
   const defaultPostPayload = {
-    size: { width: 1200, height: 405 },
+    size: { width: 2500, height: 843 },
     selected: true,
     name: `${options.storeName} - 外帶點餐與會員中心`.slice(0, 300),
     chatBarText: '外帶點餐｜會員中心',
     areas: [
       {
-        bounds: { x: 0, y: 0, width: 600, height: 405 },
+        bounds: { x: 0, y: 0, width: 1250, height: 843 },
         action: {
           type: 'uri',
           label: '外帶點餐',
@@ -383,7 +466,7 @@ export async function setupStoreRichMenus(options: {
         },
       },
       {
-        bounds: { x: 600, y: 0, width: 600, height: 405 },
+        bounds: { x: 1250, y: 0, width: 1250, height: 843 },
         action: {
           type: 'uri',
           label: '會員中心',
@@ -404,8 +487,20 @@ export async function setupStoreRichMenus(options: {
     { liffOrderUrl: options.liffOrderUrl, liffMemberUrl: options.liffMemberUrl }
   );
 
-  const preImg = decodeRichMenuImageDataUrl(options.preBindImageDataUrl, 'pre_bind');
-  const postImg = decodeRichMenuImageDataUrl(options.postBindImageDataUrl, 'post_bind');
+  const preSize = prePayload.size as { width: number; height: number };
+  const postSize = postPayload.size as { width: number; height: number };
+  const preImg = decodeRichMenuImageDataUrl(
+    options.preBindImageDataUrl,
+    'pre_bind',
+    preSize.width,
+    preSize.height
+  );
+  const postImg = decodeRichMenuImageDataUrl(
+    options.postBindImageDataUrl,
+    'post_bind',
+    postSize.width,
+    postSize.height
+  );
 
   const preMenuId = await createAndUploadRichMenu(
     options.token,
