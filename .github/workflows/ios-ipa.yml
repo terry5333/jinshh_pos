@@ -1,0 +1,27 @@
+name: iPad POS IPA
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - 'ios-pos/**'
+      - '.github/workflows/ios-ipa.yml'
+
+jobs:
+  build:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build unsigned iPad app
+        run: xcodebuild -project ios-pos/WarmPOS.xcodeproj -target WarmPOS -configuration Release -sdk iphoneos CODE_SIGNING_ALLOWED=NO CONFIGURATION_BUILD_DIR="$RUNNER_TEMP/ios-build" build
+      - name: Package unsigned IPA
+        run: |
+          mkdir -p "$RUNNER_TEMP/ipa/Payload"
+          cp -R "$RUNNER_TEMP/ios-build/WarmPOS.app" "$RUNNER_TEMP/ipa/Payload/"
+          cd "$RUNNER_TEMP/ipa"
+          zip -qry WarmPOS-iPad-unsigned.ipa Payload
+      - uses: actions/upload-artifact@v4
+        with:
+          name: WarmPOS-iPad-unsigned
+          path: ${{ runner.temp }}/ipa/WarmPOS-iPad-unsigned.ipa
+          if-no-files-found: error
