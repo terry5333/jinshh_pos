@@ -52,6 +52,7 @@ export default function LiffOrderingPage() {
     storeNotFound,
     setActiveStoreId,
     hydrated,
+    remoteReady,
     submitLiffOrder,
     redeemProductWithPoints,
     upsertMember,
@@ -77,6 +78,11 @@ export default function LiffOrderingPage() {
   const [regError, setRegError] = useState<string | null>(null);
   const [regSubmitting, setRegSubmitting] = useState(false);
   const [justBoundDone, setJustBoundDone] = useState(false);
+  const [bindDiagnostic, setBindDiagnostic] = useState<{
+    switchedRichMenu: boolean;
+    message?: string;
+  } | null>(null);
+  const [sdkLoaded, setSdkLoaded] = useState(false);
 
   // Ordering & Member Modals
   const [cart, setCart] = useState<OrderItem[]>([]);
@@ -96,16 +102,26 @@ export default function LiffOrderingPage() {
     activeStore?.lineConfig.liffId?.trim() || process.env.NEXT_PUBLIC_LIFF_ID?.trim() || '';
 
   useEffect(() => {
-    const params = new URLSearchParams(window.location.search);
-    const qStore = params.get('storeId');
+    const rawParams = new URLSearchParams(window.location.search);
+    const liffState = rawParams.get('liff.state');
+    const mergedParams = new URLSearchParams(window.location.search);
+    if (liffState) {
+      const cleanedState = liffState.startsWith('?') ? liffState.slice(1) : liffState.replace(/^[^?]*\?/, '');
+      const stateParams = new URLSearchParams(cleanedState);
+      stateParams.forEach((v, k) => {
+        if (!mergedParams.has(k)) mergedParams.set(k, v);
+      });
+    }
+
+    const qStore = mergedParams.get('storeId');
     if (qStore) setActiveStoreId(qStore);
 
-    const qTab = params.get('tab');
-    const qTable = params.get('table');
-    const qUid = params.get('lineUserId');
+    const qTab = mergedParams.get('tab');
+    const qTable = mergedParams.get('table');
+    const qUid = mergedParams.get('lineUserId');
     if (qTab === 'member') {
       setPageTab('member');
-    } else if (qTab === 'order' || params.get('type') === 'takeout' || qTable) {
+    } else if (qTab === 'order' || mergedParams.get('type') === 'takeout' || qTable) {
       setPageTab('order');
     }
     if (qTable) {
@@ -115,10 +131,10 @@ export default function LiffOrderingPage() {
     if (qUid) {
       setLineUserId(qUid);
       setLiffStatus('logged_in');
-    } else if (!effectiveLiffId) {
+    } else if (remoteReady && !effectiveLiffId) {
       setLiffStatus('browser_demo');
     }
-  }, [effectiveLiffId, setActiveStoreId]);
+  }, [effectiveLiffId, remoteReady, setActiveStoreId]);
 
   const initLiffSdk = async () => {
     const liff = (window as LiffWindow).liff;
@@ -142,11 +158,19 @@ export default function LiffOrderingPage() {
   };
 
   useEffect(() => {
-    if (effectiveLiffId && (window as LiffWindow).liff) {
+    if (effectiveLiffId && ((window as LiffWindow).liff || sdkLoaded)) {
       void initLiffSdk();
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [effectiveLiffId]);
+  }, [effectiveLiffId, sdkLoaded]);
+
+  useEffect(() => {
+    if (liffStatus !== 'loading') return;
+    const timer = window.setTimeout(() => {
+      setLiffStatus((prev) => (prev === 'loading' ? 'browser_demo' : prev));
+    }, 3500);
+    return () => window.clearTimeout(timer);
+  }, [liffStatus]);
 
   const registeredMember = useMemo(() => {
     if (!lineUserId) return undefined;
@@ -212,8 +236,11 @@ export default function LiffOrderingPage() {
       lineUserId: effectiveUid,
     });
 
+    let switchedOk = false;
+    let diagnosticMsg: string | undefined;
+
     try {
-      await fetch('/api/line/bind-member', {
+      const res = await fetch('/api/line/bind-member', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -225,16 +252,28 @@ export default function LiffOrderingPage() {
           lineConfig: activeStore?.lineConfig,
         }),
       });
+      const data = (await res.json()) as {
+        switchedRichMenu?: boolean;
+        switchError?: string;
+        reason?: string;
+        error?: string;
+      };
+      switchedOk = Boolean(data.switchedRichMenu);
+      diagnosticMsg = data.switchError || data.reason || data.error;
     } catch {
-      // ignore offline preview error
+      diagnosticMsg = '網路連線異常，未能呼叫圖文選單切換 API';
     }
 
     if (!lineUserId) setLineUserId(effectiveUid);
+    setBindDiagnostic({
+      switchedRichMenu: switchedOk,
+      message: diagnosticMsg,
+    });
     setRegSubmitting(false);
     setJustBoundDone(true);
 
     const liff = (window as LiffWindow).liff;
-    if (liff?.isInClient?.()) {
+    if (switchedOk && liff?.isInClient?.()) {
       window.setTimeout(() => {
         try {
           liff.closeWindow();
@@ -281,7 +320,7 @@ export default function LiffOrderingPage() {
     }
   };
 
-  if (!hydrated) {
+  if (!hydrated || !remoteReady) {
     return (
       <div className="min-h-dvh flex items-center justify-center bg-[#F6F4F0] text-[#787069] text-sm">
         載入 LINE 門市服務中...
@@ -308,13 +347,14 @@ export default function LiffOrderingPage() {
 
   return (
     <div className="min-h-dvh bg-[#F6F4F0] text-[#1C1815]">
-      {effectiveLiffId && (
-        <Script
-          src="https://static.line-scdn.net/liff/edge/2/sdk.js"
-          strategy="afterInteractive"
-          onLoad={() => void initLiffSdk()}
-        />
-      )}
+      <Script
+        src="https://static.line-scdn.net/liff/edge/2/sdk.js"
+        strategy="afterInteractive"
+        onLoad={() => {
+          setSdkLoaded(true);
+          void initLiffSdk();
+        }}
+      />
 
       {/* =====================================================================
           1. REGISTRATION GATE (Clean Luxury Hospitality Onboarding)
@@ -364,6 +404,10 @@ export default function LiffOrderingPage() {
                     </div>
                   </div>
                 </div>
+              ) : effectiveLiffId && liffStatus === 'loading' ? (
+                <div className="rounded-2xl bg-[#F8F6F3] border border-stone-200 px-3.5 py-2.5 text-xs text-[#6E6760] text-center font-medium">
+                  正在透過 LINE LIFF 讀取您的會員帳號...
+                </div>
               ) : (
                 liffStatus === 'ready' && (
                   <button
@@ -411,7 +455,7 @@ export default function LiffOrderingPage() {
 
                 <button
                   type="submit"
-                  disabled={regSubmitting}
+                  disabled={regSubmitting || (Boolean(effectiveLiffId) && liffStatus === 'loading' && !lineUserId)}
                   className="w-full min-h-[52px] rounded-2xl bg-[#1C1815] hover:bg-[#322A25] disabled:opacity-50 text-white text-sm font-bold flex items-center justify-center gap-2 shadow-sm transition-colors cursor-pointer"
                 >
                   <CheckCircle2 className="w-4 h-4 text-[#F5C542]" />
@@ -433,8 +477,16 @@ export default function LiffOrderingPage() {
             <div className="space-y-1.5">
               <h1 className="text-xl font-bold text-[#1C1815]">LINE 會員綁定成功</h1>
               <p className="text-xs text-[#787069] leading-relaxed">
-                已為您啟用「外帶點餐 ｜ 會員中心」圖文選單，現在即可開始線上點餐與累積點數。
+                {bindDiagnostic?.switchedRichMenu
+                  ? '已成功切換為「外帶點餐 ｜ 會員中心」圖文選單，現在即可開始線上點餐與累積點數。'
+                  : '會員資料已建檔完成，現在即可開始線上點餐與累積點數。'}
               </p>
+              {bindDiagnostic && !bindDiagnostic.switchedRichMenu && bindDiagnostic.message && (
+                <div className="mt-2 rounded-xl bg-amber-50 border border-amber-200 px-3 py-2 text-[11px] text-amber-800 text-left leading-relaxed">
+                  <span className="font-bold">圖文選單切換提醒：</span>
+                  {bindDiagnostic.message}
+                </div>
+              )}
             </div>
             <div className="grid grid-cols-2 gap-3 pt-1">
               <button

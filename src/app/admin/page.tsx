@@ -69,6 +69,8 @@ export default function SuperAdminPage() {
     postBindImageDataUrl: '',
   });
   const [richMenuBusy, setRichMenuBusy] = useState(false);
+  const [testLinkUid, setTestLinkUid] = useState('');
+  const [testLinkBusy, setTestLinkBusy] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
 
   const [metaDraft, setMetaDraft] = useState({
@@ -196,6 +198,40 @@ export default function SuperAdminPage() {
   const copyText = (txt: string, label: string) => {
     navigator.clipboard?.writeText(txt);
     notify(`已複製${label}`);
+  };
+
+  const handleTestRichMenuLink = async (action: 'link_post' | 'link_pre' | 'unlink') => {
+    if (!activeStore) return;
+    const uid = (testLinkUid || lineDraft.managerLineUserId).trim();
+    if (!uid) {
+      notify('請先填入要測試的 LINE User ID');
+      return;
+    }
+    setTestLinkBusy(true);
+    try {
+      const res = await fetch('/api/line/richmenu/test-link', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action,
+          lineUserId: uid,
+          lineConfig: {
+            ...activeStore.lineConfig,
+            ...lineDraft,
+          },
+        }),
+      });
+      const data = (await res.json()) as { message?: string; error?: string };
+      if (!res.ok) {
+        notify(data.error || '圖文選單測試切換失敗');
+        return;
+      }
+      notify(data.message || '操作成功');
+    } catch (err) {
+      notify(`測試失敗：${err instanceof Error ? err.message : '網路錯誤'}`);
+    } finally {
+      setTestLinkBusy(false);
+    }
   };
 
   if (!hydrated) {
@@ -640,28 +676,73 @@ export default function SuperAdminPage() {
                     onNotify={notify}
                   />
 
-                  <div className="rounded-2xl bg-cream-50 border border-stone-200 p-4 flex flex-wrap items-center justify-between gap-3">
-                    <div className="space-y-1 text-xs">
-                      <div className="font-bold text-espresso-900">已部署圖文選單 ID 狀態</div>
-                      <div className="text-espresso-500 font-mono">
-                        綁定前選單：
-                        {activeStore.lineConfig.preBindRichMenuId || '尚未建立'}
+                  <div className="rounded-2xl bg-cream-50 border border-stone-200 p-4 space-y-4">
+                    <div className="flex flex-wrap items-center justify-between gap-3">
+                      <div className="space-y-1 text-xs">
+                        <div className="font-bold text-espresso-900">已部署圖文選單 ID 狀態</div>
+                        <div className="text-espresso-500 font-mono">
+                          綁定前選單：
+                          {activeStore.lineConfig.preBindRichMenuId || '尚未建立'}
+                        </div>
+                        <div className="text-espresso-500 font-mono">
+                          綁定後選單：
+                          {activeStore.lineConfig.postBindRichMenuId || '尚未建立'}
+                        </div>
                       </div>
-                      <div className="text-espresso-500 font-mono">
-                        綁定後選單：
-                        {activeStore.lineConfig.postBindRichMenuId || '尚未建立'}
+                      <button
+                        type="button"
+                        onClick={() => {
+                          updateStoreLineConfig(activeStore.id, lineDraft);
+                          notify('已儲存門市 LINE OA 與圖文選單設定');
+                        }}
+                        className="min-h-[42px] px-5 rounded-2xl bg-espresso-900 text-white text-xs font-bold cursor-pointer"
+                      >
+                        儲存 LINE OA 與 JSON 設定
+                      </button>
+                    </div>
+
+                    <div className="pt-3 border-t border-stone-200/80 space-y-2.5">
+                      <div className="text-xs font-bold text-espresso-900">
+                        指定帳號測試切換／還原圖文選單（若綁定後選單沒切換，可在此立即測試 LINE 回應）
+                      </div>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <input
+                          type="text"
+                          value={testLinkUid}
+                          onChange={(e) => setTestLinkUid(e.target.value)}
+                          placeholder={
+                            lineDraft.managerLineUserId
+                              ? `留空預設使用店長 UID (${lineDraft.managerLineUserId})`
+                              : '貼上顧客或自己的 LINE User ID (U 開頭)'
+                          }
+                          className="flex-1 min-w-[220px] min-h-[40px] px-3 rounded-xl border border-stone-200 bg-white text-xs font-mono"
+                        />
+                        <button
+                          type="button"
+                          disabled={testLinkBusy}
+                          onClick={() => void handleTestRichMenuLink('link_post')}
+                          className="min-h-[40px] px-3.5 rounded-xl bg-amberwarm-600 text-white text-xs font-bold disabled:opacity-50 cursor-pointer"
+                        >
+                          測試切換為「綁定後」
+                        </button>
+                        <button
+                          type="button"
+                          disabled={testLinkBusy}
+                          onClick={() => void handleTestRichMenuLink('link_pre')}
+                          className="min-h-[40px] px-3.5 rounded-xl bg-white border border-stone-200 text-espresso-900 text-xs font-bold disabled:opacity-50 cursor-pointer"
+                        >
+                          測試切換為「綁定前」
+                        </button>
+                        <button
+                          type="button"
+                          disabled={testLinkBusy}
+                          onClick={() => void handleTestRichMenuLink('unlink')}
+                          className="min-h-[40px] px-3.5 rounded-xl bg-stone-200 text-espresso-900 text-xs font-bold disabled:opacity-50 cursor-pointer"
+                        >
+                          重設為預設選單
+                        </button>
                       </div>
                     </div>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        updateStoreLineConfig(activeStore.id, lineDraft);
-                        notify('已儲存門市 LINE OA 與圖文選單設定');
-                      }}
-                      className="min-h-[42px] px-5 rounded-2xl bg-espresso-900 text-white text-xs font-bold cursor-pointer"
-                    >
-                      儲存 LINE OA 與 JSON 設定
-                    </button>
                   </div>
                 </div>
               )}

@@ -226,7 +226,24 @@ export async function linkUserRichMenu(
     }
   );
   if (!res.ok) {
-    return { ok: false, error: await res.text() };
+    return { ok: false, error: `${res.status} ${await res.text()}` };
+  }
+  return { ok: true };
+}
+
+export async function unlinkUserRichMenu(
+  token: string,
+  userId: string
+): Promise<{ ok: boolean; error?: string }> {
+  const res = await fetch(
+    `https://api.line.me/v2/bot/user/${encodeURIComponent(userId)}/richmenu`,
+    {
+      method: 'DELETE',
+      headers: { Authorization: `Bearer ${token}` },
+    }
+  );
+  if (!res.ok && res.status !== 404) {
+    return { ok: false, error: `${res.status} ${await res.text()}` };
   }
   return { ok: true };
 }
@@ -405,13 +422,18 @@ export async function setupStoreRichMenus(options: {
   );
 
   // Set pre-bind menu as default for all new OA followers
-  await fetch(
+  const defaultRes = await fetch(
     `https://api.line.me/v2/bot/user/all/richmenu/${encodeURIComponent(preMenuId)}`,
     {
       method: 'POST',
       headers: { Authorization: `Bearer ${options.token}` },
     }
   );
+  if (!defaultRes.ok) {
+    throw new Error(
+      `Set default richmenu failed: ${defaultRes.status} ${await defaultRes.text()}`
+    );
+  }
 
   return {
     preBindRichMenuId: preMenuId,

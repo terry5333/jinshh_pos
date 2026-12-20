@@ -93,6 +93,7 @@ interface PosContextValue {
   setActiveStoreId: (storeId: string) => void;
   db: PosDatabaseState;
   hydrated: boolean;
+  remoteReady: boolean;
   syncMode: 'firebase' | 'local';
   currentEmployee: Employee | null;
   lowStockProducts: Product[];
@@ -409,6 +410,7 @@ export function PosProvider({ children }: { children: React.ReactNode }) {
   );
   const [selectedStoreId, setSelectedStoreId] = useState<string>(DEFAULT_STORE_ID);
   const [hydrated, setHydrated] = useState(false);
+  const [remoteReady, setRemoteReady] = useState(!isFirebaseConfigured());
   const [currentEmployeeId, setCurrentEmployeeId] = useState<string | null>(null);
   const syncMode: 'firebase' | 'local' = isFirebaseConfigured() ? 'firebase' : 'local';
 
@@ -518,6 +520,7 @@ export function PosProvider({ children }: { children: React.ReactNode }) {
     if (!isFirebaseConfigured()) return;
     const unsubStores = subscribeAllStoresRemote(
       (remoteStores) => {
+        setRemoteReady(true);
         const keys = Object.keys(remoteStores);
         if (keys.length === 0) {
           setPlatform({
@@ -551,6 +554,7 @@ export function PosProvider({ children }: { children: React.ReactNode }) {
         });
       },
       (err) => {
+        setRemoteReady(true);
         console.warn('Firestore stores sync warning:', err.message);
       }
     );
@@ -2216,6 +2220,7 @@ export function PosProvider({ children }: { children: React.ReactNode }) {
     setActiveStoreId,
     db,
     hydrated,
+    remoteReady,
     syncMode,
     currentEmployee,
     lowStockProducts,
