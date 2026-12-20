@@ -36,6 +36,9 @@ export default function SuperAdminPage() {
     activeStoreId,
     activeStore,
     hydrated,
+    syncMode,
+    syncError,
+    syncAllLocalStoresToRemote,
     setActiveStoreId,
     createStoreTenant,
     deleteStoreTenant,
@@ -301,6 +304,27 @@ export default function SuperAdminPage() {
           </div>
 
           <div className="flex items-center gap-2">
+            {syncMode === 'firebase' && (
+              <button
+                type="button"
+                onClick={async () => {
+                  try {
+                    await syncAllLocalStoresToRemote();
+                    notify('已將本機所有門市同步上傳至 Firestore 雲端！');
+                  } catch (err) {
+                    notify(`雲端同步失敗：${err instanceof Error ? err.message : '未知錯誤'}`);
+                  }
+                }}
+                className={`min-h-[42px] px-3.5 rounded-2xl text-xs font-bold flex items-center gap-1.5 cursor-pointer border ${
+                  syncError
+                    ? 'bg-red-50 border-red-300 text-red-700'
+                    : 'bg-emerald-50 border-emerald-200 text-emerald-800 hover:bg-emerald-100'
+                }`}
+              >
+                <RefreshCw className="w-3.5 h-3.5" />
+                {syncError ? '雲端同步失敗（重試）' : '同步雲端資料'}
+              </button>
+            )}
             <button
               type="button"
               onClick={() => setShowCreateModal(true)}
@@ -321,6 +345,14 @@ export default function SuperAdminPage() {
           </div>
         </div>
       </header>
+
+      {syncError && (
+        <div className="max-w-[1600px] mx-auto px-4 sm:px-6 pt-4">
+          <div className="rounded-2xl bg-red-50 border border-red-200 px-4 py-3 text-xs text-red-800 font-semibold flex items-center justify-between gap-2">
+            <span>Firebase 雲端同步異常：{syncError}</span>
+          </div>
+        </div>
+      )}
 
       <main className="max-w-[1600px] mx-auto px-4 sm:px-6 py-6 grid grid-cols-1 lg:grid-cols-12 gap-5">
         {/* Left Sidebar: Store Roster */}

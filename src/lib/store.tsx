@@ -94,7 +94,9 @@ interface PosContextValue {
   db: PosDatabaseState;
   hydrated: boolean;
   remoteReady: boolean;
+  syncError: string | null;
   syncMode: 'firebase' | 'local';
+  syncAllLocalStoresToRemote: () => Promise<void>;
   currentEmployee: Employee | null;
   lowStockProducts: Product[];
   unlockWithPattern: (pattern: string) => Employee | null;
@@ -411,8 +413,10 @@ export function PosProvider({ children }: { children: React.ReactNode }) {
   const [selectedStoreId, setSelectedStoreId] = useState<string>(DEFAULT_STORE_ID);
   const [hydrated, setHydrated] = useState(false);
   const [remoteReady, setRemoteReady] = useState(!isFirebaseConfigured());
+  const [syncError, setSyncError] = useState<string | null>(null);
   const [currentEmployeeId, setCurrentEmployeeId] = useState<string | null>(null);
   const syncMode: 'firebase' | 'local' = isFirebaseConfigured() ? 'firebase' : 'local';
+  const hasHandledInitialRemoteRef = useRef(false);
 
   // Detect `/[storeId]/...` route automatically
   const routeStoreId = useMemo(() => {
@@ -517,12 +521,29 @@ export function PosProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   useEffect(() => {
-    if (!isFirebaseConfigured()) return;
+    if (!hydrated || !isFirebaseConfigured()) return;
     const unsubStores = subscribeAllStoresRemote(
       (remoteStores) => {
         setRemoteReady(true);
+        setSyncError(null);
         const keys = Object.keys(remoteStores);
         if (keys.length === 0) {
+          const localStores = Object.values(platformRef.current.stores);
+          if (!hasHandledInitialRemoteRef.current && localStores.length > 0) {
+            hasHandledInitialRemoteRef.current = true;
+            for (const st of localStores) {
+              void pushStoreTenantRemote(st).catch((err) => {
+                setSyncError(err instanceof Error ? err.message : String(err));
+              });
+            }
+            void pushPlatformMetaRemote({
+              defaultStoreId: platformRef.current.defaultStoreId || localStores[0].id,
+              storeIds: localStores.map((s) => s.id),
+              updatedAt: Date.now(),
+            }).catch(() => undefined);
+            return;
+          }
+          hasHandledInitialRemoteRef.current = true;
           setPlatform({
             stores: {},
             defaultStoreId: '',
@@ -530,6 +551,7 @@ export function PosProvider({ children }: { children: React.ReactNode }) {
           });
           return;
         }
+        hasHandledInitialRemoteRef.current = true;
         setPlatform((prev) => {
           const normalizedStores: Record<string, StoreTenant> = {};
           for (const [id, st] of Object.entries(remoteStores)) {
@@ -555,6 +577,7 @@ export function PosProvider({ children }: { children: React.ReactNode }) {
       },
       (err) => {
         setRemoteReady(true);
+        setSyncError(err.message);
         console.warn('Firestore stores sync warning:', err.message);
       }
     );
@@ -578,7 +601,7 @@ export function PosProvider({ children }: { children: React.ReactNode }) {
       unsubStores?.();
       unsubMeta?.();
     };
-  }, []);
+  }, [hydrated]);
 
   const commitPlatform = useCallback(
     (
@@ -596,9 +619,12 @@ export function PosProvider({ children }: { children: React.ReactNode }) {
       }
       if (isFirebaseConfigured()) {
         if (changedStoreId && next.stores[changedStoreId]) {
-          void pushStoreTenantRemote(next.stores[changedStoreId]).catch((err) => {
-            console.warn('Firestore store push failed:', err);
-          });
+          void pushStoreTenantRemote(next.stores[changedStoreId])
+            .then(() => setSyncError(null))
+            .catch((err) => {
+              setSyncError(err instanceof Error ? err.message : String(err));
+              console.warn('Firestore store push failed:', err);
+            });
           if (changedStoreId === next.defaultStoreId) {
             void pushPosStateRemote(next.stores[changedStoreId].db).catch(() => {
               // ignore mirror error
@@ -609,8 +635,8 @@ export function PosProvider({ children }: { children: React.ReactNode }) {
           defaultStoreId: next.defaultStoreId,
           storeIds: Object.keys(next.stores),
           updatedAt: next.updatedAt,
-        }).catch(() => {
-          // ignore meta error
+        }).catch((err) => {
+          setSyncError(err instanceof Error ? err.message : String(err));
         });
       }
       return next;
@@ -2191,6 +2217,26 @@ export function PosProvider({ children }: { children: React.ReactNode }) {
 
   const stores = useMemo(() => Object.values(platform.stores), [platform.stores]);
 
+  const syncAllLocalStoresToRemote = useCallback(async () => {
+    if (!isFirebaseConfigured()) return;
+    const allStores = Object.values(platformRef.current.stores);
+    try {
+      for (const st of allStores) {
+        await pushStoreTenantRemote(st);
+      }
+      await pushPlatformMetaRemote({
+        defaultStoreId: platformRef.current.defaultStoreId || allStores[0]?.id || '',
+        storeIds: allStores.map((s) => s.id),
+        updatedAt: Date.now(),
+      });
+      setSyncError(null);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      setSyncError(msg);
+      throw err;
+    }
+  }, []);
+
   const resetDemoData = useCallback(() => {
     const sid = activeStoreIdRef.current;
     if (!sid || !platformRef.current.stores[sid]) return;
@@ -2221,7 +2267,9 @@ export function PosProvider({ children }: { children: React.ReactNode }) {
     db,
     hydrated,
     remoteReady,
+    syncError,
     syncMode,
+    syncAllLocalStoresToRemote,
     currentEmployee,
     lowStockProducts,
     unlockWithPattern,
