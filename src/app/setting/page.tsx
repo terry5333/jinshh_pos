@@ -21,6 +21,7 @@ import { TopNav } from '@/components/common/TopNav';
 import { AuthModal } from '@/components/auth/AuthModal';
 import { PatternLock } from '@/components/auth/PatternLock';
 import { QrCodeCard } from '@/components/common/QrCodeCard';
+import { TableQrDialog } from '@/components/setting/TableQrDialog';
 import { LineFlexPreviewCard } from '@/components/line/LineFlexPreviewCard';
 import { MenuManagerPanel } from '@/components/setting/MenuManagerPanel';
 import { MemberCenterPanel } from '@/components/setting/MemberCenterPanel';
@@ -78,6 +79,7 @@ export default function SettingPage() {
   const [newQuickNote, setNewQuickNote] = useState('');
   // Table input
   const [newTableForm, setNewTableForm] = useState({ name: '', seats: 4 });
+  const [tableQrId, setTableQrId] = useState<string | null>(null);
   // Void modal
   const [voidTarget, setVoidTarget] = useState<Order | null>(null);
   const [voidReason, setVoidReason] = useState('');
@@ -132,7 +134,7 @@ export default function SettingPage() {
   const qrBaseUrl = useMemo(() => {
     const liffId = activeStore?.lineConfig.liffId || process.env.NEXT_PUBLIC_LIFF_ID;
     if (liffId) return `https://liff.line.me/${liffId}`;
-    if (typeof window !== 'undefined' && window.location.hostname === 'localhost') {
+    if (typeof window !== 'undefined') {
       return `${window.location.origin}/${activeStoreId}/liff`;
     }
     return `https://pos.terry0215.com/${activeStoreId}/liff`;
@@ -590,10 +592,28 @@ export default function SettingPage() {
           {/* 3. DINING TABLES MANAGEMENT */}
           {section === 'tables' && (
             <div className="space-y-5">
+              <section className="rounded-3xl bg-white border border-stone-200/80 p-5 shadow-soft flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <h2 className="text-base font-bold text-espresso-900">桌邊掃碼點餐</h2>
+                  <p className="text-xs text-espresso-500 mt-1">啟用後，顧客可掃描各桌 QR Code 直接送出內用訂單。</p>
+                </div>
+                <label className="flex items-center gap-2 text-sm font-bold text-espresso-700">
+                  <input type="checkbox" checked={db.settings.qrOrderingEnabled}
+                    onChange={(e) => {
+                      updateSettings({ qrOrderingEnabled: e.target.checked }, activeManager);
+                      showToast(`桌邊掃碼點餐已${e.target.checked ? '啟用' : '暫停'}`);
+                    }} className="w-5 h-5 accent-amberwarm-600" />
+                  {db.settings.qrOrderingEnabled ? '接單中' : '已暫停'}
+                </label>
+              </section>
               <form
                 onSubmit={(e) => {
                   e.preventDefault();
                   if (!newTableForm.name.trim()) return;
+                  if (db.tables.some((t) => t.name.trim() === newTableForm.name.trim())) {
+                    showToast('桌位名稱已存在，請使用不同桌號');
+                    return;
+                  }
                   upsertTable(
                     {
                       id: `tbl-${Date.now().toString(36)}`,
@@ -681,6 +701,10 @@ export default function SettingPage() {
                         </button>
                       </div>
 
+                      <button type="button" disabled={!tbl.active} onClick={() => setTableQrId(tbl.id)}
+                        className="min-h-[40px] rounded-xl bg-espresso-900 text-white text-sm font-bold flex items-center justify-center gap-2 disabled:opacity-40">
+                        <QrCode size={16} /> 桌邊點餐 QR Code
+                      </button>
                       <button
                         type="button"
                         onClick={() => {
@@ -696,6 +720,11 @@ export default function SettingPage() {
                   );
                 })}
               </div>
+              {tableQrId && (() => {
+                const table = db.tables.find((t) => t.id === tableQrId && t.active);
+                return table ? <TableQrDialog table={table} storeId={activeStoreId}
+                  storeName={db.settings.storeName} baseUrl={qrBaseUrl} onClose={() => setTableQrId(null)} /> : null;
+              })()}
             </div>
           )}
 

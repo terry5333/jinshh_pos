@@ -375,6 +375,16 @@ export default function LiffOrderingPage() {
     );
   }
 
+  if (isTableQrMode && !db.tables.some((table) => table.active && table.name === tableNo)) {
+    return (
+      <main className="min-h-dvh flex flex-col items-center justify-center bg-[#f8f5f0] p-6 text-center gap-3">
+        <Store className="w-8 h-8 text-[#b9462b]" />
+        <h1 className="text-xl font-bold text-[#29241f]">此桌位目前無法點餐</h1>
+        <p className="text-sm text-[#6f655d]">桌位可能已停用或變更，請洽門市人員取得最新 QR Code。</p>
+      </main>
+    );
+  }
+
   const storeTitle = db.settings.storeName || activeStore.id;
 
   const ordersContent = (
