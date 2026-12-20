@@ -9,9 +9,10 @@ interface ModifierModalProps {
   product: Product | null;
   onClose: () => void;
   onConfirm: (item: OrderItem) => void;
+  customerMode?: boolean;
 }
 
-export function ModifierModal({ product, onClose, onConfirm }: ModifierModalProps) {
+export function ModifierModal({ product, onClose, onConfirm, customerMode = false }: ModifierModalProps) {
   const { db, resolveProductModifiers } = usePos();
   const [selectedMap, setSelectedMap] = useState<Record<string, string[]>>({});
   const [quantity, setQuantity] = useState(1);
@@ -125,7 +126,7 @@ export function ModifierModal({ product, onClose, onConfirm }: ModifierModalProp
     >
       <div className="w-full sm:max-w-lg max-h-[90dvh] flex flex-col rounded-t-4xl sm:rounded-4xl bg-white shadow-glass border border-stone-200 overflow-hidden">
         {/* Header */}
-        <div className="px-6 py-5 bg-cream-100/80 border-b border-stone-200/70 flex items-start justify-between gap-4">
+        <div className={`px-6 py-5 border-b border-stone-200/70 flex items-start justify-between gap-4 ${customerMode ? 'bg-[#f8f1e8]' : 'bg-cream-100/80'}`}>
           <div>
             <h2 id="modifier-modal-title" className="text-xl font-bold text-espresso-900">
               {product.name}
@@ -170,7 +171,7 @@ export function ModifierModal({ product, onClose, onConfirm }: ModifierModalProp
                           onClick={() => toggleOption(group.id, opt.id, group.multiSelect)}
                           className={`min-h-[48px] px-3.5 py-2.5 rounded-2xl border text-left flex items-center justify-between gap-2 transition-all cursor-pointer ${
                             active
-                              ? 'bg-amberwarm-50 border-amberwarm-600 text-espresso-900 ring-1 ring-amberwarm-600'
+                              ? customerMode ? 'bg-[#fff0e7] border-[#b9462b] text-[#8f341f] ring-1 ring-[#b9462b]' : 'bg-amberwarm-50 border-amberwarm-600 text-espresso-900 ring-1 ring-amberwarm-600'
                               : 'bg-white border-stone-200 text-espresso-700 hover:bg-cream-50'
                           }`}
                         >
@@ -254,7 +255,7 @@ export function ModifierModal({ product, onClose, onConfirm }: ModifierModalProp
           <button
             type="button"
             onClick={handleConfirm}
-            className="flex-1 min-h-[52px] px-5 rounded-2xl bg-espresso-900 text-white font-bold text-base hover:bg-espresso-700 active:scale-[0.99] transition-all flex items-center justify-between cursor-pointer shadow-sm"
+            className={`flex-1 min-h-[52px] px-5 rounded-2xl text-white font-bold text-base active:scale-[0.99] transition-all flex items-center justify-between cursor-pointer shadow-sm ${customerMode ? 'bg-[#b9462b] hover:bg-[#a83d27]' : 'bg-espresso-900 hover:bg-espresso-700'}`}
           >
             <span>加入點餐單</span>
             <span className="tabular-nums">NT${lineTotal}</span>
