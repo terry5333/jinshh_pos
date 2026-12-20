@@ -1,7 +1,8 @@
 'use client';
 
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
+import Script from 'next/script';
 import {
   Smartphone,
   ShoppingBag,
@@ -16,17 +17,54 @@ import { STORE_NAME } from '@/lib/seedData';
 import { ModifierModal } from '@/components/pos/ModifierModal';
 import type { Order, OrderItem, OrderType, Product } from '@/types/pos';
 
+interface LiffWindow extends Window {
+  liff?: {
+    init: (config: { liffId: string }) => Promise<void>;
+    isLoggedIn: () => boolean;
+    login: () => void;
+    getProfile: () => Promise<{ userId: string; displayName: string }>;
+    isInClient: () => boolean;
+  };
+}
+
 export default function LiffOrderingPage() {
   const { db, hydrated, submitLiffOrder } = usePos();
   const [activeCat, setActiveCat] = useState('all');
   const [orderType, setOrderType] = useState<OrderType>('takeout');
   const [tableNo, setTableNo] = useState('A3');
-  const [customerName, setCustomerName] = useState('LINE 顧客（陳小姐）');
-  const [customerPhone, setCustomerPhone] = useState('0912345678');
+  const [customerName, setCustomerName] = useState('LINE 顧客');
+  const [customerPhone, setCustomerPhone] = useState('');
+  const [liffStatus, setLiffStatus] = useState<'idle' | 'ready' | 'logged_in' | 'mock'>(
+    process.env.NEXT_PUBLIC_LIFF_ID ? 'idle' : 'mock'
+  );
   const [cart, setCart] = useState<OrderItem[]>([]);
   const [modProduct, setModProduct] = useState<Product | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [submittedOrder, setSubmittedOrder] = useState<Order | null>(null);
+
+  const initLiffSdk = async () => {
+    const liffId = process.env.NEXT_PUBLIC_LIFF_ID;
+    const liff = (window as LiffWindow).liff;
+    if (!liffId || !liff) return;
+    try {
+      await liff.init({ liffId });
+      if (liff.isLoggedIn()) {
+        const profile = await liff.getProfile();
+        setCustomerName(profile.displayName || 'LINE 會員');
+        setLiffStatus('logged_in');
+      } else {
+        setLiffStatus('ready');
+      }
+    } catch {
+      setLiffStatus('ready');
+    }
+  };
+
+  useEffect(() => {
+    if (process.env.NEXT_PUBLIC_LIFF_ID && (window as LiffWindow).liff) {
+      void initLiffSdk();
+    }
+  }, []);
 
   const categories = useMemo(
     () => [...db.categories].sort((a, b) => a.sortOrder - b.sortOrder),
@@ -72,6 +110,13 @@ export default function LiffOrderingPage() {
 
   return (
     <div className="min-h-dvh bg-cream-100 pb-28">
+      {process.env.NEXT_PUBLIC_LIFF_ID && (
+        <Script
+          src="https://static.line-scdn.net/liff/edge/2/sdk.js"
+          strategy="afterInteractive"
+          onLoad={() => void initLiffSdk()}
+        />
+      )}
       {/* Mobile-first LIFF Header */}
       <header className="sticky top-0 z-30 glass-panel border-b border-stone-200/70 px-4 py-3">
         <div className="max-w-lg mx-auto flex items-center justify-between gap-3">
@@ -82,17 +127,34 @@ export default function LiffOrderingPage() {
             <div>
               <div className="text-sm font-bold text-espresso-900">{STORE_NAME}</div>
               <div className="text-[11px] text-espresso-500">
-                LINE LIFF 線上點餐（{process.env.NEXT_PUBLIC_LIFF_ID ? 'Live' : 'Mock 預覽'}）
+                LINE LIFF 線上點餐（
+                {liffStatus === 'logged_in'
+                  ? 'LINE 已驗證'
+                  : process.env.NEXT_PUBLIC_LIFF_ID
+                  ? 'Live'
+                  : 'Mock 預覽'}
+                ）
               </div>
             </div>
           </div>
-          <Link
-            href="/"
-            className="inline-flex items-center gap-1 px-3 min-h-[36px] rounded-xl bg-white border border-stone-200 text-xs font-bold text-espresso-700 hover:bg-cream-200"
-          >
-            <ArrowLeft className="w-3.5 h-3.5" />
-            回 POS
-          </Link>
+          <div className="flex items-center gap-2">
+            {liffStatus === 'ready' && (
+              <button
+                type="button"
+                onClick={() => (window as LiffWindow).liff?.login()}
+                className="px-3 min-h-[36px] rounded-xl bg-[#06C755] text-white text-xs font-bold cursor-pointer"
+              >
+                LINE 登入
+              </button>
+            )}
+            <Link
+              href="/"
+              className="inline-flex items-center gap-1 px-3 min-h-[36px] rounded-xl bg-white border border-stone-200 text-xs font-bold text-espresso-700 hover:bg-cream-200"
+            >
+              <ArrowLeft className="w-3.5 h-3.5" />
+              回 POS
+            </Link>
+          </div>
         </div>
       </header>
 
