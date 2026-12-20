@@ -103,8 +103,9 @@ interface PosContextValue {
   currentEmployee: Employee | null;
   lowStockProducts: Product[];
   unlockWithPattern: (pattern: string) => Employee | null;
-  unlockWithPin: (pin: string) => Employee | null;
+  unlockWithPin: (pin: string, verifyOnly?: boolean) => Employee | null;
   verifyManagerPattern: (pattern: string) => Employee | null;
+  logCashDrawerOpen: (actor: Employee) => void;
   lockSystem: () => void;
   createStoreTenant: (input: {
     id: string;
@@ -406,7 +407,9 @@ export function calculateOrderTotals(
 ) {
   const subtotal = items.reduce((sum, item) => sum + item.lineTotal, 0);
   let discount = 0;
-  if (discountConfig.type === 'percent' && discountConfig.value > 0) {
+  if (discountConfig.type === 'comp') {
+    discount = subtotal;
+  } else if (discountConfig.type === 'percent' && discountConfig.value > 0) {
     discount = Math.round(subtotal * (Math.min(100, discountConfig.value) / 100));
   } else if (discountConfig.type === 'fixed' && discountConfig.value > 0) {
     discount = Math.min(subtotal, Math.round(discountConfig.value));
@@ -750,12 +753,13 @@ export function PosProvider({ children }: { children: React.ReactNode }) {
   );
 
   const unlockWithPin = useCallback(
-    (pin: string): Employee | null => {
+    (pin: string, verifyOnly = false): Employee | null => {
       const targetHash = hashPattern(pin);
       const matched = dbRef.current.employees.find(
         (emp) => emp.active && emp.pinHash === targetHash
       );
       if (!matched) return null;
+      if (verifyOnly) return matched;
 
       const isSwitch = Boolean(currentEmployeeId && currentEmployeeId !== matched.id);
       setCurrentEmployeeId(matched.id);
@@ -789,6 +793,22 @@ export function PosProvider({ children }: { children: React.ReactNode }) {
       ) ?? null
     );
   }, []);
+
+  const logCashDrawerOpen = useCallback(
+    (actor: Employee) => {
+      commitState((prev) => ({
+        ...prev,
+        auditLogs: appendAudit(
+          prev.auditLogs,
+          actor,
+          'OPEN_CASH_DRAWER',
+          'cash_drawer',
+          `${actor.name} 驗證圖形鎖/PIN 後開啟電子錢櫃`
+        ),
+      }));
+    },
+    [commitState]
+  );
 
   const createStoreTenant = useCallback(
     (input: {
@@ -1332,16 +1352,7 @@ export function PosProvider({ children }: { children: React.ReactNode }) {
         settings.pointsRedeemValue
       );
       let createdOrder!: Order;
-
-      try {
-        await fetch('/api/liff/order', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(payload),
-        });
-      } catch {
-        // continue gracefully
-      }
+      let resolvedLineUserId = payload.lineUserId;
 
       commitState((prev) => {
         const seqStr = String(prev.orderSequence).padStart(3, '0');
@@ -1390,6 +1401,9 @@ export function PosProvider({ children }: { children: React.ReactNode }) {
             };
             nextMembers = [boundMember, ...prev.members];
           }
+          if (boundMember?.lineUserId) {
+            resolvedLineUserId = boundMember.lineUserId;
+          }
 
           if (boundMember) {
             const newTxs: PointTransaction[] = [];
@@ -1410,7 +1424,7 @@ export function PosProvider({ children }: { children: React.ReactNode }) {
                 memberId: boundMember.id,
                 delta: pointsEarned,
                 balanceAfter: boundMember.points,
-                reason: `外帶點餐集點 (#${seqStr})`,
+                reason: `${payload.type === 'dine-in' ? '內用掃碼點餐集點' : '外帶點餐集點'} (#${seqStr})`,
                 orderNumber: seqStr,
                 createdAt: now + 1,
               });
@@ -1433,11 +1447,11 @@ export function PosProvider({ children }: { children: React.ReactNode }) {
           pointsUsed: payload.items.reduce((sum, i) => sum + (i.redeemWithPoints || 0), 0),
           pointsEarned,
           total,
-          paymentMethod: 'line_pay',
+          paymentMethod: 'cash',
           status: 'pending',
-          paid: settings.checkoutTiming === 'pay_first',
+          paid: false,
           staffId: 'liff-online',
-          staffName: 'LINE 外帶點餐',
+          staffName: payload.type === 'dine-in' ? 'LINE 桌號掃碼' : 'LINE 外帶點餐',
           memberId: boundMember?.id,
           memberPhone: boundMember?.phone || phone,
           memberName: boundMember?.name || payload.memberName || 'LINE 顧客',
@@ -1454,6 +1468,29 @@ export function PosProvider({ children }: { children: React.ReactNode }) {
           orderSequence: prev.orderSequence + 1,
         };
       });
+
+      const storeLineConfig = platformRef.current.stores[activeStoreIdRef.current]?.lineConfig;
+      try {
+        await fetch('/api/liff/order', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            storeName: settings.storeName,
+            orderNumber: createdOrder.orderNumber,
+            type: createdOrder.type,
+            tableNo: createdOrder.tableNo,
+            items: createdOrder.items,
+            total: createdOrder.total,
+            checkoutTiming: settings.checkoutTiming,
+            memberPhone: createdOrder.memberPhone,
+            memberName: createdOrder.memberName,
+            lineUserId: resolvedLineUserId,
+            lineConfig: storeLineConfig,
+          }),
+        });
+      } catch {
+        // continue gracefully
+      }
 
       return createdOrder;
     },
@@ -2445,6 +2482,7 @@ export function PosProvider({ children }: { children: React.ReactNode }) {
     unlockWithPattern,
     unlockWithPin,
     verifyManagerPattern,
+    logCashDrawerOpen,
     lockSystem,
     createStoreTenant,
     deleteStoreTenant,

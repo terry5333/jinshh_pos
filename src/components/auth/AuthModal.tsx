@@ -61,7 +61,7 @@ export function AuthModal({
   const handlePinSubmit = (overridePin?: string) => {
     const code = (overridePin ?? pinDraft).trim();
     if (!code) return;
-    const emp = unlockWithPin(code);
+    const emp = unlockWithPin(code, mode === 'manager-elevate');
     if (!emp) {
       setError('PIN 碼不相符，請重新輸入');
       setPinDraft('');
@@ -142,42 +142,40 @@ export function AuthModal({
           </div>
         ) : (
           <>
-            {mode === 'lockscreen' && (
-              <div className="flex items-center gap-1.5 p-1 rounded-2xl bg-cream-100 mb-4">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setUnlockMethod('pattern');
-                    setError(null);
-                  }}
-                  className={`flex-1 min-h-[40px] rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer ${
-                    unlockMethod === 'pattern'
-                      ? 'bg-white text-espresso-900 shadow-xs'
-                      : 'text-espresso-500'
-                  }`}
-                >
-                  <Grid3X3 className="w-4 h-4" />
-                  圖形鎖解鎖
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setUnlockMethod('pin');
-                    setError(null);
-                  }}
-                  className={`flex-1 min-h-[40px] rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer ${
-                    unlockMethod === 'pin'
-                      ? 'bg-white text-espresso-900 shadow-xs'
-                      : 'text-espresso-500'
-                  }`}
-                >
-                  <Hash className="w-4 h-4" />
-                  PIN 碼輸入
-                </button>
-              </div>
-            )}
+            <div className="flex items-center gap-1.5 p-1 rounded-2xl bg-cream-100 mb-4">
+              <button
+                type="button"
+                onClick={() => {
+                  setUnlockMethod('pattern');
+                  setError(null);
+                }}
+                className={`flex-1 min-h-[40px] rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer ${
+                  unlockMethod === 'pattern'
+                    ? 'bg-white text-espresso-900 shadow-xs'
+                    : 'text-espresso-500'
+                }`}
+              >
+                <Grid3X3 className="w-4 h-4" />
+                圖形鎖驗證
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setUnlockMethod('pin');
+                  setError(null);
+                }}
+                className={`flex-1 min-h-[40px] rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer ${
+                  unlockMethod === 'pin'
+                    ? 'bg-white text-espresso-900 shadow-xs'
+                    : 'text-espresso-500'
+                }`}
+              >
+                <Hash className="w-4 h-4" />
+                PIN 碼驗證
+              </button>
+            </div>
 
-            {unlockMethod === 'pattern' || mode === 'manager-elevate' ? (
+            {unlockMethod === 'pattern' ? (
               <PatternLock onComplete={handlePatternComplete} error={error} />
             ) : (
               <div className="flex justify-center">
@@ -189,7 +187,7 @@ export function AuthModal({
                   maskInput
                   maxLength={8}
                   title="輸入員工 PIN 碼"
-                  submitLabel="確認解鎖打卡"
+                  submitLabel={mode === 'manager-elevate' ? '確認驗證' : '確認解鎖打卡'}
                 />
               </div>
             )}

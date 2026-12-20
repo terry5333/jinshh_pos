@@ -25,6 +25,8 @@ import {
   Sparkles,
   User,
   Trash2,
+  ReceiptText,
+  AlertCircle,
 } from 'lucide-react';
 import { usePos } from '@/lib/store';
 import { ModifierModal } from '@/components/pos/ModifierModal';
@@ -59,11 +61,14 @@ export default function LiffOrderingPage() {
   } = usePos();
 
   const [pageTab, setPageTab] = useState<'order' | 'member'>('order');
+  const [orderSubTab, setOrderSubTab] = useState<'menu' | 'orders'>('menu');
   const [memberSubTab, setMemberSubTab] = useState<'points' | 'vouchers' | 'news' | 'info'>(
     'points'
   );
   const [orderType, setOrderType] = useState<OrderType>('takeout');
   const [tableNo, setTableNo] = useState<string>('外帶自取');
+  const [isTableQrMode, setIsTableQrMode] = useState(false);
+  const [skipRegForTableQr, setSkipRegForTableQr] = useState(false);
   const [activeCat, setActiveCat] = useState('all');
 
   const [lineUserId, setLineUserId] = useState<string>('');
@@ -119,14 +124,18 @@ export default function LiffOrderingPage() {
     const qTab = mergedParams.get('tab');
     const qTable = mergedParams.get('table');
     const qUid = mergedParams.get('lineUserId');
-    if (qTab === 'member') {
-      setPageTab('member');
-    } else if (qTab === 'order' || mergedParams.get('type') === 'takeout' || qTable) {
-      setPageTab('order');
-    }
     if (qTable) {
+      setIsTableQrMode(true);
       setOrderType('dine-in');
       setTableNo(qTable);
+      setPageTab('order');
+    } else if (qTab === 'orders') {
+      setPageTab('order');
+      setOrderSubTab('orders');
+    } else if (qTab === 'member') {
+      setPageTab('member');
+    } else if (qTab === 'order' || mergedParams.get('type') === 'takeout') {
+      setPageTab('order');
     }
     if (qUid) {
       setLineUserId(qUid);
@@ -207,6 +216,25 @@ export default function LiffOrderingPage() {
     [activeCat, db.products]
   );
 
+  const myOrders = useMemo(() => {
+    return db.orders.filter((o) => {
+      if (registeredMember) {
+        if (o.memberId === registeredMember.id) return true;
+        if (o.memberPhone && o.memberPhone === registeredMember.phone) return true;
+      }
+      if (isTableQrMode && o.type === 'dine-in' && o.tableNo === tableNo && o.status !== 'voided') {
+        return true;
+      }
+      return false;
+    });
+  }, [db.orders, isTableQrMode, registeredMember, tableNo]);
+
+  const isClosed = !db.settings.isOpen;
+  const isOnlinePaused = isTableQrMode
+    ? !db.settings.qrOrderingEnabled
+    : !db.settings.takeoutEnabled;
+  const isBrowseOnly = isClosed || isOnlinePaused;
+
   const totalAmount = cart.reduce((s, i) => s + i.lineTotal, 0);
   const totalQty = cart.reduce((s, i) => s + i.quantity, 0);
 
@@ -285,16 +313,17 @@ export default function LiffOrderingPage() {
   };
 
   const handleSubmitOrder = async () => {
-    if (cart.length === 0 || submitting || !registeredMember) return;
+    if (cart.length === 0 || submitting || isBrowseOnly) return;
+    if (!registeredMember && !isTableQrMode) return;
     setSubmitting(true);
     try {
       const created = await submitLiffOrder({
         type: orderType,
         tableNo: orderType === 'dine-in' ? tableNo : '外帶自取',
         items: cart,
-        memberName: registeredMember.name,
-        memberPhone: registeredMember.phone,
-        lineUserId: registeredMember.lineUserId || lineUserId,
+        memberName: registeredMember?.name || `${tableNo} 顧客`,
+        memberPhone: registeredMember?.phone,
+        lineUserId: registeredMember?.lineUserId || lineUserId || undefined,
       });
       setCart([]);
       setCartSheetOpen(false);
@@ -357,9 +386,9 @@ export default function LiffOrderingPage() {
       />
 
       {/* =====================================================================
-          1. REGISTRATION GATE (Clean Luxury Hospitality Onboarding)
+          1. REGISTRATION GATE (Skipped if Table QR guest clicks skip)
          ===================================================================== */}
-      {!registeredMember ? (
+      {!registeredMember && !(isTableQrMode && skipRegForTableQr) ? (
         <main className="max-w-md mx-auto min-h-dvh flex flex-col bg-[#F6F4F0]">
           {/* Editorial Dark Header */}
           <div className="relative bg-gradient-to-br from-[#231D19] via-[#2F2722] to-[#171310] text-white px-6 pt-12 pb-16 overflow-hidden">
@@ -461,6 +490,19 @@ export default function LiffOrderingPage() {
                   <CheckCircle2 className="w-4 h-4 text-[#F5C542]" />
                   <span>{regSubmitting ? '正在綁定會員...' : '確認綁定 LINE 會員'}</span>
                 </button>
+
+                {isTableQrMode && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSkipRegForTableQr(true);
+                      setPageTab('order');
+                    }}
+                    className="w-full min-h-[44px] rounded-2xl bg-[#F4F1EC] hover:bg-[#EAE5DD] text-[#3D3630] text-xs font-bold cursor-pointer"
+                  >
+                    略過會員綁定，直接為「{tableNo}」桌邊點餐 →
+                  </button>
+                )}
               </form>
             </div>
           </div>
@@ -542,15 +584,25 @@ export default function LiffOrderingPage() {
                 {db.settings.isOpen ? '營業中' : '目前休息中'}
               </span>
 
-              <button
-                type="button"
-                onClick={() => setPageTab('member')}
-                className="min-h-[34px] px-3 rounded-full bg-white/12 hover:bg-white/20 border border-white/15 backdrop-blur-md text-white text-xs font-semibold flex items-center gap-1.5 transition-colors cursor-pointer"
-              >
-                <Gift className="w-3.5 h-3.5 text-[#F5C542]" />
-                <span className="tabular-nums">{registeredMember.points} 點</span>
-                <ChevronRight className="w-3.5 h-3.5 text-white/70" />
-              </button>
+              {registeredMember ? (
+                <button
+                  type="button"
+                  onClick={() => setPageTab('member')}
+                  className="min-h-[34px] px-3 rounded-full bg-white/12 hover:bg-white/20 border border-white/15 backdrop-blur-md text-white text-xs font-semibold flex items-center gap-1.5 transition-colors cursor-pointer"
+                >
+                  <Gift className="w-3.5 h-3.5 text-[#F5C542]" />
+                  <span className="tabular-nums">{registeredMember.points} 點</span>
+                  <ChevronRight className="w-3.5 h-3.5 text-white/70" />
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => setSkipRegForTableQr(false)}
+                  className="min-h-[34px] px-3 rounded-full bg-white/12 hover:bg-white/20 border border-white/15 backdrop-blur-md text-white text-xs font-semibold cursor-pointer"
+                >
+                  登入綁定集點
+                </button>
+              )}
             </div>
           </div>
 
@@ -580,218 +632,355 @@ export default function LiffOrderingPage() {
                 </div>
               </div>
 
-              {/* Takeout / Dine-in Switcher */}
-              <div className="grid grid-cols-2 gap-1.5 bg-[#F4F1EC] p-1 rounded-2xl">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setOrderType('takeout');
-                    setTableNo('外帶自取');
-                  }}
-                  className={`min-h-[40px] rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 transition-all cursor-pointer ${
-                    orderType === 'takeout'
-                      ? 'bg-white text-[#1C1815] shadow-xs'
-                      : 'text-[#6E6760] hover:text-[#1C1815]'
-                  }`}
-                >
-                  <ShoppingBag className="w-3.5 h-3.5 text-[#B45309]" />
-                  外帶自取
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setOrderType('dine-in');
-                    if (tableNo === '外帶自取') {
-                      setTableNo(db.tables.find((t) => t.active)?.name || '1桌');
-                    }
-                  }}
-                  className={`min-h-[40px] rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 transition-all cursor-pointer ${
-                    orderType === 'dine-in'
-                      ? 'bg-white text-[#1C1815] shadow-xs'
-                      : 'text-[#6E6760] hover:text-[#1C1815]'
-                  }`}
-                >
-                  <UtensilsCrossed className="w-3.5 h-3.5 text-[#B45309]" />
-                  內用點餐 {orderType === 'dine-in' ? `· ${tableNo}` : ''}
-                </button>
-              </div>
-
-              {orderType === 'dine-in' && db.tables.some((t) => t.active) && (
-                <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5">
-                  {db.tables
-                    .filter((t) => t.active)
-                    .map((t) => (
-                      <button
-                        key={t.id}
-                        type="button"
-                        onClick={() => setTableNo(t.name)}
-                        className={`min-h-[34px] px-3 rounded-xl text-xs font-bold whitespace-nowrap transition-colors cursor-pointer ${
-                          tableNo === t.name
-                            ? 'bg-[#1C1815] text-white'
-                            : 'bg-[#F4F1EC] text-[#5C554E] hover:bg-[#EAE5DD]'
-                        }`}
-                      >
-                        {t.name}
-                      </button>
-                    ))}
+              {/* Mode Badge (Takeout only, or locked Table QR) + Menu / My Orders Tabs */}
+              <div className="space-y-2.5">
+                <div className="flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-[#F8F6F3] border border-stone-200/70 text-xs">
+                  <div className="flex items-center gap-1.5 font-bold text-[#1C1815]">
+                    {isTableQrMode ? (
+                      <>
+                        <UtensilsCrossed className="w-3.5 h-3.5 text-[#B45309]" />
+                        <span>內用掃碼點餐 · {tableNo}</span>
+                      </>
+                    ) : (
+                      <>
+                        <ShoppingBag className="w-3.5 h-3.5 text-[#B45309]" />
+                        <span>外帶線上點餐</span>
+                      </>
+                    )}
+                  </div>
+                  <span className="text-[11px] font-semibold text-[#787069]">
+                    {db.settings.checkoutTiming === 'pay_first' ? '櫃檯先結帳' : '餐後至櫃檯結帳'}
+                  </span>
                 </div>
-              )}
+
+                <div className="grid grid-cols-2 gap-1.5 bg-[#F4F1EC] p-1 rounded-2xl">
+                  <button
+                    type="button"
+                    onClick={() => setOrderSubTab('menu')}
+                    className={`min-h-[40px] rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 transition-all cursor-pointer ${
+                      orderSubTab === 'menu'
+                        ? 'bg-white text-[#1C1815] shadow-xs'
+                        : 'text-[#6E6760] hover:text-[#1C1815]'
+                    }`}
+                  >
+                    <UtensilsCrossed className="w-3.5 h-3.5 text-[#B45309]" />
+                    瀏覽菜單 / 點餐
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setOrderSubTab('orders')}
+                    className={`min-h-[40px] rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 transition-all cursor-pointer ${
+                      orderSubTab === 'orders'
+                        ? 'bg-white text-[#1C1815] shadow-xs'
+                        : 'text-[#6E6760] hover:text-[#1C1815]'
+                    }`}
+                  >
+                    <ReceiptText className="w-3.5 h-3.5 text-[#B45309]" />
+                    <span>我的訂單</span>
+                    {myOrders.length > 0 && (
+                      <span className="px-1.5 py-0.5 rounded-full bg-[#1C1815] text-white text-[10px] tabular-nums">
+                        {myOrders.length}
+                      </span>
+                    )}
+                  </button>
+                </div>
+              </div>
             </div>
           </div>
 
-          {/* Sticky Category Pills */}
-          {categories.length > 0 && (
-            <div className="sticky top-0 z-20 bg-[#F6F4F0]/95 backdrop-blur-md px-3.5 py-3 border-b border-stone-200/70 mt-2">
-              <div className="flex items-center gap-2 overflow-x-auto no-scrollbar">
-                <button
-                  type="button"
-                  onClick={() => setActiveCat('all')}
-                  className={`min-h-[36px] px-4 rounded-full text-xs font-bold whitespace-nowrap transition-all cursor-pointer ${
-                    activeCat === 'all'
-                      ? 'bg-[#1C1815] text-white shadow-xs'
-                      : 'bg-white text-[#5C554E] border border-stone-200/90 hover:border-stone-300'
-                  }`}
-                >
-                  全部餐點
-                </button>
-                {categories.map((cat) => (
-                  <button
-                    key={cat.id}
-                    type="button"
-                    onClick={() => setActiveCat(cat.id)}
-                    className={`min-h-[36px] px-4 rounded-full text-xs font-bold whitespace-nowrap transition-all cursor-pointer ${
-                      activeCat === cat.id
-                        ? 'bg-[#1C1815] text-white shadow-xs'
-                        : 'bg-white text-[#5C554E] border border-stone-200/90 hover:border-stone-300'
-                    }`}
-                  >
-                    {cat.name}
-                  </button>
-                ))}
-              </div>
-            </div>
-          )}
-
-          {/* Main Menu Feed */}
-          <div className="px-3.5 pt-3 space-y-3">
-            {submittedOrder && (
-              <div className="rounded-2xl bg-emerald-50 border border-emerald-200 p-4 flex items-start gap-3">
-                <CheckCircle2 className="w-5 h-5 text-emerald-600 shrink-0 mt-0.5" />
-                <div className="text-xs text-emerald-900 space-y-0.5">
-                  <div className="font-bold text-sm tabular-nums">
-                    已送出訂單 #{submittedOrder.orderNumber}（{submittedOrder.tableNo}）
+          {orderSubTab === 'menu' ? (
+            <>
+              {/* Browse-only Notice when shop is closed or online ordering paused */}
+              {isBrowseOnly && (
+                <div className="px-3.5 pt-3">
+                  <div className="rounded-2xl bg-amber-50 border border-amber-200 p-3.5 flex items-start gap-2.5 text-xs text-amber-900">
+                    <AlertCircle className="w-4 h-4 text-[#B45309] shrink-0 mt-0.5" />
+                    <div>
+                      <div className="font-bold">
+                        {isClosed ? '目前為非營業時間' : '門市暫停線上接單'}
+                      </div>
+                      <p className="text-[11px] text-amber-800 mt-0.5">
+                        現在僅供瀏覽菜單內容，暫不開放線上加入購物車與送出訂單。
+                      </p>
+                    </div>
                   </div>
-                  <p className="text-emerald-700">
-                    門市櫃檯與廚房已同步接單，完成結帳後將自動累積會員點數。
-                  </p>
                 </div>
-              </div>
-            )}
+              )}
 
-            {products.length === 0 ? (
-              <div className="rounded-[22px] bg-white border border-stone-200/80 p-10 text-center space-y-2">
-                <UtensilsCrossed className="w-8 h-8 text-[#B5AEA6] mx-auto" />
-                <div className="text-sm font-bold text-[#3D3630]">目前尚未上架餐點</div>
-                <p className="text-xs text-[#8C857E]">
-                  門市管理者可於後台「店家菜單建檔」新增分類與餐點品項。
-                </p>
-              </div>
-            ) : (
-              <div className="space-y-2.5">
-                {products.map((p) => {
-                  const soldOut = p.stock <= 0;
-                  const qtyInCart = productQtyInCart.get(p.id) ?? 0;
-                  return (
+              {/* Sticky Category Pills */}
+              {categories.length > 0 && (
+                <div className="sticky top-0 z-20 bg-[#F6F4F0]/95 backdrop-blur-md px-3.5 py-3 border-b border-stone-200/70 mt-2">
+                  <div className="flex items-center gap-2 overflow-x-auto no-scrollbar">
                     <button
-                      key={p.id}
                       type="button"
-                      disabled={soldOut}
-                      onClick={() => setModProduct(p)}
-                      className={`w-full text-left rounded-[20px] bg-white p-3.5 border flex items-stretch justify-between gap-3 transition-all ${
-                        soldOut
-                          ? 'opacity-55 border-stone-200 cursor-not-allowed'
-                          : 'border-stone-200/80 shadow-[0_2px_10px_rgba(28,23,20,0.03)] hover:border-[#B45309]/50 active:scale-[0.99] cursor-pointer'
+                      onClick={() => setActiveCat('all')}
+                      className={`min-h-[36px] px-4 rounded-full text-xs font-bold whitespace-nowrap transition-all cursor-pointer ${
+                        activeCat === 'all'
+                          ? 'bg-[#1C1815] text-white shadow-xs'
+                          : 'bg-white text-[#5C554E] border border-stone-200/90 hover:border-stone-300'
                       }`}
                     >
-                      <div className="flex-1 min-w-0 flex flex-col justify-between py-0.5">
-                        <div>
-                          <div className="flex items-center gap-1.5 flex-wrap">
-                            <h3 className="text-[15px] font-bold text-[#1C1815] leading-snug">
-                              {p.name}
-                            </h3>
-                            {qtyInCart > 0 && (
-                              <span className="px-2 py-0.5 rounded-full bg-[#B45309] text-white text-[10px] font-bold tabular-nums">
-                                已選 {qtyInCart}
+                      全部餐點
+                    </button>
+                    {categories.map((cat) => (
+                      <button
+                        key={cat.id}
+                        type="button"
+                        onClick={() => setActiveCat(cat.id)}
+                        className={`min-h-[36px] px-4 rounded-full text-xs font-bold whitespace-nowrap transition-all cursor-pointer ${
+                          activeCat === cat.id
+                            ? 'bg-[#1C1815] text-white shadow-xs'
+                            : 'bg-white text-[#5C554E] border border-stone-200/90 hover:border-stone-300'
+                        }`}
+                      >
+                        {cat.name}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {/* Main Menu Feed */}
+              <div className="px-3.5 pt-3 space-y-3">
+                {submittedOrder && (
+                  <div
+                    className={`rounded-2xl border p-4 space-y-2 ${
+                      db.settings.checkoutTiming === 'pay_first'
+                        ? 'bg-amber-50 border-amber-300 text-amber-950'
+                        : 'bg-emerald-50 border-emerald-200 text-emerald-950'
+                    }`}
+                  >
+                    <div className="flex items-start gap-2.5">
+                      <CheckCircle2
+                        className={`w-5 h-5 shrink-0 mt-0.5 ${
+                          db.settings.checkoutTiming === 'pay_first'
+                            ? 'text-[#B45309]'
+                            : 'text-emerald-600'
+                        }`}
+                      />
+                      <div className="text-xs space-y-1">
+                        <div className="font-bold text-sm tabular-nums">
+                          已送出訂單 #{submittedOrder.orderNumber}（{submittedOrder.tableNo}）
+                        </div>
+                        <p className="font-semibold leading-relaxed">
+                          {db.settings.checkoutTiming === 'pay_first'
+                            ? '先結帳提醒：本門市採「先結帳」模式，請前往櫃檯完成結帳，收款確認後廚房即為您製作！'
+                            : '餐後結帳提醒：訂單已送達門市廚房開始製作！請於取餐或離席前再至櫃檯結帳即可。'}
+                        </p>
+                        <button
+                          type="button"
+                          onClick={() => setOrderSubTab('orders')}
+                          className="underline font-bold cursor-pointer"
+                        >
+                          查看訂單狀態 →
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                )}
+
+                {products.length === 0 ? (
+                  <div className="rounded-[22px] bg-white border border-stone-200/80 p-10 text-center space-y-2">
+                    <UtensilsCrossed className="w-8 h-8 text-[#B5AEA6] mx-auto" />
+                    <div className="text-sm font-bold text-[#3D3630]">目前尚未上架餐點</div>
+                    <p className="text-xs text-[#8C857E]">
+                      門市管理者可於後台「店家菜單建檔」新增分類與餐點品項。
+                    </p>
+                  </div>
+                ) : (
+                  <div className="space-y-2.5">
+                    {products.map((p) => {
+                      const soldOut = p.stock <= 0;
+                      const qtyInCart = productQtyInCart.get(p.id) ?? 0;
+                      return (
+                        <button
+                          key={p.id}
+                          type="button"
+                          disabled={soldOut && !isBrowseOnly}
+                          onClick={() => setModProduct(p)}
+                          className={`w-full text-left rounded-[20px] bg-white p-3.5 border flex items-stretch justify-between gap-3 transition-all ${
+                            soldOut
+                              ? 'opacity-55 border-stone-200'
+                              : 'border-stone-200/80 shadow-[0_2px_10px_rgba(28,23,20,0.03)] hover:border-[#B45309]/50 active:scale-[0.99] cursor-pointer'
+                          }`}
+                        >
+                          <div className="flex-1 min-w-0 flex flex-col justify-between py-0.5">
+                            <div>
+                              <div className="flex items-center gap-1.5 flex-wrap">
+                                <h3 className="text-[15px] font-bold text-[#1C1815] leading-snug">
+                                  {p.name}
+                                </h3>
+                                {!isBrowseOnly && qtyInCart > 0 && (
+                                  <span className="px-2 py-0.5 rounded-full bg-[#B45309] text-white text-[10px] font-bold tabular-nums">
+                                    已選 {qtyInCart}
+                                  </span>
+                                )}
+                                {soldOut && (
+                                  <span className="px-2 py-0.5 rounded-full bg-stone-200 text-stone-600 text-[10px] font-bold">
+                                    已售完
+                                  </span>
+                                )}
+                              </div>
+                              {p.description && (
+                                <p className="text-xs text-[#787069] line-clamp-2 mt-1 leading-relaxed">
+                                  {p.description}
+                                </p>
+                              )}
+                            </div>
+
+                            <div className="pt-3 flex items-center gap-2">
+                              <span className="text-[15px] font-extrabold text-[#1C1815] tabular-nums">
+                                NT${p.price}
                               </span>
+                              {p.modifiers.length > 0 && !soldOut && (
+                                <span className="text-[10px] font-semibold px-2 py-0.5 rounded-md bg-[#F6F4F0] text-[#6E6760]">
+                                  客製選項
+                                </span>
+                              )}
+                            </div>
+                          </div>
+
+                          <div className="relative shrink-0 w-24 h-24 rounded-2xl overflow-hidden bg-[#F3EFE9] border border-stone-200/60 flex items-center justify-center">
+                            {p.imageUrl ? (
+                              // eslint-disable-next-line @next/next/no-img-element
+                              <img
+                                src={p.imageUrl}
+                                alt={p.name}
+                                className="w-full h-full object-cover"
+                              />
+                            ) : (
+                              <UtensilsCrossed className="w-6 h-6 text-[#BFB7AE]" />
                             )}
-                            {soldOut && (
-                              <span className="px-2 py-0.5 rounded-full bg-stone-200 text-stone-600 text-[10px] font-bold">
-                                已售完
+
+                            {!soldOut && !isBrowseOnly && (
+                              <span className="absolute right-1.5 bottom-1.5 w-8 h-8 rounded-full bg-[#1C1815] text-white shadow-md flex items-center justify-center">
+                                <Plus className="w-4 h-4" />
                               </span>
                             )}
                           </div>
-                          {p.description && (
-                            <p className="text-xs text-[#787069] line-clamp-2 mt-1 leading-relaxed">
-                              {p.description}
-                            </p>
-                          )}
-                        </div>
-
-                        <div className="pt-3 flex items-center gap-2">
-                          <span className="text-[15px] font-extrabold text-[#1C1815] tabular-nums">
-                            NT${p.price}
-                          </span>
-                          {p.modifiers.length > 0 && !soldOut && (
-                            <span className="text-[10px] font-semibold px-2 py-0.5 rounded-md bg-[#F6F4F0] text-[#6E6760]">
-                              客製選項
-                            </span>
-                          )}
-                        </div>
-                      </div>
-
-                      <div className="relative shrink-0 w-24 h-24 rounded-2xl overflow-hidden bg-[#F3EFE9] border border-stone-200/60 flex items-center justify-center">
-                        {p.imageUrl ? (
-                          // eslint-disable-next-line @next/next/no-img-element
-                          <img
-                            src={p.imageUrl}
-                            alt={p.name}
-                            className="w-full h-full object-cover"
-                          />
-                        ) : (
-                          <UtensilsCrossed className="w-6 h-6 text-[#BFB7AE]" />
-                        )}
-
-                        {!soldOut && (
-                          <span className="absolute right-1.5 bottom-1.5 w-8 h-8 rounded-full bg-[#1C1815] text-white shadow-md flex items-center justify-center">
-                            <Plus className="w-4 h-4" />
-                          </span>
-                        )}
-                      </div>
-                    </button>
-                  );
-                })}
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
               </div>
-            )}
-          </div>
 
-          {/* Floating Dark Pill Cart Bar */}
-          {cart.length > 0 && (
-            <div className="fixed bottom-4 inset-x-3.5 max-w-md mx-auto z-40">
-              <button
-                type="button"
-                onClick={() => setCartSheetOpen(true)}
-                className="w-full min-h-[56px] px-5 rounded-full bg-[#1C1815] hover:bg-[#2F2722] text-white shadow-[0_14px_34px_rgba(28,23,20,0.32)] flex items-center justify-between transition-all cursor-pointer"
-              >
-                <div className="flex items-center gap-2.5">
-                  <span className="w-7 h-7 rounded-full bg-[#F5C542] text-[#1C1815] text-xs font-extrabold flex items-center justify-center tabular-nums">
-                    {totalQty}
-                  </span>
-                  <span className="text-sm font-bold">查看購物車明細</span>
+              {/* Floating Dark Pill Cart Bar (Only when online ordering enabled) */}
+              {!isBrowseOnly && cart.length > 0 && (
+                <div className="fixed bottom-4 inset-x-3.5 max-w-md mx-auto z-40">
+                  <button
+                    type="button"
+                    onClick={() => setCartSheetOpen(true)}
+                    className="w-full min-h-[56px] px-5 rounded-full bg-[#1C1815] hover:bg-[#2F2722] text-white shadow-[0_14px_34px_rgba(28,23,20,0.32)] flex items-center justify-between transition-all cursor-pointer"
+                  >
+                    <div className="flex items-center gap-2.5">
+                      <span className="w-7 h-7 rounded-full bg-[#F5C542] text-[#1C1815] text-xs font-extrabold flex items-center justify-center tabular-nums">
+                        {totalQty}
+                      </span>
+                      <span className="text-sm font-bold">查看購物車明細</span>
+                    </div>
+                    <span className="text-base font-extrabold tabular-nums">
+                      NT${totalAmount}
+                    </span>
+                  </button>
                 </div>
-                <span className="text-base font-extrabold tabular-nums">
-                  NT${totalAmount}
-                </span>
-              </button>
+              )}
+            </>
+          ) : (
+            /* ===============================================================
+               MY ORDERS TAB (Customer Live Order Status)
+               =============================================================== */
+            <div className="px-3.5 pt-4 space-y-3">
+              <h2 className="text-sm font-bold text-[#1C1815]">我的點餐訂單紀錄</h2>
+              {myOrders.length === 0 ? (
+                <div className="rounded-[22px] bg-white border border-stone-200/80 p-10 text-center space-y-2">
+                  <ReceiptText className="w-8 h-8 text-[#BFB7AE] mx-auto" />
+                  <div className="text-sm font-bold text-[#3D3630]">目前尚無訂單紀錄</div>
+                  <p className="text-xs text-[#8C857E]">
+                    點餐送出後可在此即時查看廚房製作進度與結帳狀態。
+                  </p>
+                </div>
+              ) : (
+                myOrders.map((ord) => (
+                  <div
+                    key={ord.id}
+                    className="rounded-[22px] bg-white border border-stone-200/80 p-4 shadow-xs space-y-3"
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <div>
+                        <div className="flex items-center gap-2">
+                          <span className="text-base font-extrabold text-[#1C1815] tabular-nums">
+                            #{ord.orderNumber}
+                          </span>
+                          <span className="px-2 py-0.5 rounded-full bg-[#F4F1EC] text-[11px] font-bold text-[#3D3630]">
+                            {ord.type === 'dine-in' ? `內用 ${ord.tableNo}` : ord.tableNo}
+                          </span>
+                        </div>
+                        <div className="text-[11px] text-[#8C857E] mt-0.5 tabular-nums">
+                          {new Date(ord.createdAt).toLocaleString('zh-TW')}
+                        </div>
+                      </div>
+
+                      <div className="flex flex-col items-end gap-1">
+                        <span
+                          className={`px-2.5 py-0.5 rounded-full text-[11px] font-bold ${
+                            ord.status === 'completed'
+                              ? 'bg-emerald-100 text-emerald-800'
+                              : ord.status === 'preparing'
+                              ? 'bg-amber-100 text-[#B45309]'
+                              : ord.status === 'voided'
+                              ? 'bg-red-100 text-red-700'
+                              : 'bg-stone-200 text-[#3D3630]'
+                          }`}
+                        >
+                          {ord.status === 'pending'
+                            ? '待製作'
+                            : ord.status === 'preparing'
+                            ? '廚房製作中'
+                            : ord.status === 'completed'
+                            ? '已完成出餐'
+                            : '已作廢'}
+                        </span>
+                        {ord.status !== 'voided' && (
+                          <span
+                            className={`text-[10px] font-bold ${
+                              ord.paid === false ? 'text-red-600' : 'text-emerald-700'
+                            }`}
+                          >
+                            {ord.paid === false ? '請至櫃檯結帳' : '已完成付款'}
+                          </span>
+                        )}
+                      </div>
+                    </div>
+
+                    <div className="rounded-xl bg-[#FAF8F5] p-3 space-y-1 text-xs">
+                      {ord.items.map((item) => (
+                        <div key={item.id} className="flex justify-between gap-2">
+                          <span className="text-[#2C2723] font-medium">
+                            {item.productName} × {item.quantity}
+                          </span>
+                          <span className="font-bold tabular-nums text-[#1C1815]">
+                            NT${item.lineTotal}
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+
+                    <div className="flex items-center justify-between pt-1 border-t border-stone-100 text-xs">
+                      <span className="text-[#787069]">
+                        {ord.paid === false
+                          ? db.settings.checkoutTiming === 'pay_first'
+                            ? '請先至櫃檯結帳後開火製作'
+                            : '離席前至櫃檯結帳即可'
+                          : `已累積 ${ord.pointsEarned} 點`}
+                      </span>
+                      <span className="text-base font-extrabold text-[#1C1815] tabular-nums">
+                        NT${ord.total}
+                      </span>
+                    </div>
+                  </div>
+                ))
+              )}
             </div>
           )}
 
@@ -807,8 +996,8 @@ export default function LiffOrderingPage() {
                   <div>
                     <h2 className="text-base font-bold text-[#1C1815]">確認點餐明細</h2>
                     <p className="text-xs text-[#787069]">
-                      {orderType === 'dine-in' ? `內用 · ${tableNo}` : '外帶自取'} · 會員{' '}
-                      {registeredMember.name}
+                      {orderType === 'dine-in' ? `內用 · ${tableNo}` : '外帶自取'} ·{' '}
+                      {registeredMember ? `會員 ${registeredMember.name}` : '桌邊點餐顧客'}
                     </p>
                   </div>
                   <button
@@ -921,7 +1110,7 @@ export default function LiffOrderingPage() {
             </div>
           )}
         </div>
-      ) : (
+      ) : registeredMember ? (
         /* =====================================================================
            4. OCARD-STYLE MEMBER CENTER UI (PDF Pages 4, 5, 6 Faithful Craft)
            ===================================================================== */
@@ -1330,7 +1519,7 @@ export default function LiffOrderingPage() {
             </div>
           )}
         </div>
-      )}
+      ) : null}
 
       {/* Redeem Confirmation Modal (No Native Confirm) */}
       {confirmRedeemProduct && registeredMember && (
@@ -1399,8 +1588,11 @@ export default function LiffOrderingPage() {
 
       <ModifierModal
         product={modProduct}
+        readOnly={isBrowseOnly}
         onClose={() => setModProduct(null)}
-        onConfirm={(item) => setCart((prev) => [...prev, item])}
+        onConfirm={(item) => {
+          if (!isBrowseOnly) setCart((prev) => [...prev, item]);
+        }}
       />
     </div>
   );

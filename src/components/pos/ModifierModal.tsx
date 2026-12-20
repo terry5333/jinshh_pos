@@ -7,11 +7,12 @@ import type { OrderItem, Product, SelectedModifier } from '@/types/pos';
 
 interface ModifierModalProps {
   product: Product | null;
+  readOnly?: boolean;
   onClose: () => void;
   onConfirm: (item: OrderItem) => void;
 }
 
-export function ModifierModal({ product, onClose, onConfirm }: ModifierModalProps) {
+export function ModifierModal({ product, readOnly = false, onClose, onConfirm }: ModifierModalProps) {
   const { db, resolveProductModifiers } = usePos();
   const [selectedMap, setSelectedMap] = useState<Record<string, string[]>>({});
   const [quantity, setQuantity] = useState(1);
@@ -231,34 +232,42 @@ export function ModifierModal({ product, onClose, onConfirm }: ModifierModalProp
 
         {/* Footer Quantity + Add Button */}
         <div className="px-6 py-4 bg-cream-50 border-t border-stone-200/80 flex items-center justify-between gap-4">
-          <div className="flex items-center gap-2 bg-white rounded-2xl p-1 border border-stone-200">
-            <button
-              type="button"
-              onClick={() => setQuantity((q) => Math.max(1, q - 1))}
-              aria-label="減少數量"
-              className="w-11 h-11 rounded-xl flex items-center justify-center text-espresso-900 hover:bg-cream-100 cursor-pointer"
-            >
-              <Minus className="w-4 h-4" />
-            </button>
-            <span className="w-8 text-center font-bold text-base tabular-nums">{quantity}</span>
-            <button
-              type="button"
-              onClick={() => setQuantity((q) => Math.min(maxQty, q + 1))}
-              aria-label="增加數量"
-              className="w-11 h-11 rounded-xl flex items-center justify-center text-espresso-900 hover:bg-cream-100 cursor-pointer"
-            >
-              <Plus className="w-4 h-4" />
-            </button>
-          </div>
+          {readOnly ? (
+            <div className="w-full min-h-[48px] px-4 rounded-2xl bg-stone-200 text-espresso-700 font-bold text-sm flex items-center justify-center">
+              目前僅供瀏覽菜單，暫不開放線上送單
+            </div>
+          ) : (
+            <>
+              <div className="flex items-center gap-2 bg-white rounded-2xl p-1 border border-stone-200">
+                <button
+                  type="button"
+                  onClick={() => setQuantity((q) => Math.max(1, q - 1))}
+                  aria-label="減少數量"
+                  className="w-11 h-11 rounded-xl flex items-center justify-center text-espresso-900 hover:bg-cream-100 cursor-pointer"
+                >
+                  <Minus className="w-4 h-4" />
+                </button>
+                <span className="w-8 text-center font-bold text-base tabular-nums">{quantity}</span>
+                <button
+                  type="button"
+                  onClick={() => setQuantity((q) => Math.min(maxQty, q + 1))}
+                  aria-label="增加數量"
+                  className="w-11 h-11 rounded-xl flex items-center justify-center text-espresso-900 hover:bg-cream-100 cursor-pointer"
+                >
+                  <Plus className="w-4 h-4" />
+                </button>
+              </div>
 
-          <button
-            type="button"
-            onClick={handleConfirm}
-            className="flex-1 min-h-[52px] px-5 rounded-2xl bg-espresso-900 text-white font-bold text-base hover:bg-espresso-700 active:scale-[0.99] transition-all flex items-center justify-between cursor-pointer shadow-sm"
-          >
-            <span>加入點餐單</span>
-            <span className="tabular-nums">NT${lineTotal}</span>
-          </button>
+              <button
+                type="button"
+                onClick={handleConfirm}
+                className="flex-1 min-h-[52px] px-5 rounded-2xl bg-espresso-900 text-white font-bold text-base hover:bg-espresso-700 active:scale-[0.99] transition-all flex items-center justify-between cursor-pointer shadow-sm"
+              >
+                <span>加入點餐單</span>
+                <span className="tabular-nums">NT${lineTotal}</span>
+              </button>
+            </>
+          )}
         </div>
       </div>
     </div>

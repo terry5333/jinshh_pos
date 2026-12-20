@@ -18,6 +18,11 @@ import {
   Utensils,
   LayoutGrid,
   Users,
+  BarChart3,
+  Archive,
+  Power,
+  Send,
+  Smartphone,
 } from 'lucide-react';
 import { usePos, calculateOrderTotals } from '@/lib/store';
 import { TopNav } from '@/components/common/TopNav';
@@ -40,8 +45,8 @@ import type {
   Product,
 } from '@/types/pos';
 
-type WorkspaceMode = 'tables' | 'pos' | 'orders';
-type OrderFilter = 'all' | 'active' | 'unpaid' | 'completed' | 'voided';
+type WorkspaceMode = 'tables' | 'pos' | 'orders' | 'reports';
+type OrderFilter = 'all' | 'line' | 'takeout_pos' | 'unpaid' | 'completed' | 'voided';
 
 const PAYMENT_LABEL: Record<PaymentMethod, string> = {
   cash: '現金',
@@ -63,6 +68,9 @@ export function StorePosWorkspace() {
     deleteHeldOrder,
     updateOrderStatus,
     markOrderPaid,
+    updateSettings,
+    logCashDrawerOpen,
+    triggerDailyReportLine,
     lookupMemberByPhone,
   } = usePos();
 
@@ -71,6 +79,7 @@ export function StorePosWorkspace() {
   const [activeCategoryId, setActiveCategoryId] = useState<string>('all');
   const [searchQuery, setSearchQuery] = useState('');
   const [showShiftModal, setShowShiftModal] = useState(false);
+  const [showCashDrawerAuth, setShowCashDrawerAuth] = useState(false);
 
   const activeTables = useMemo(
     () => db.tables.filter((t) => t.active),
@@ -86,6 +95,7 @@ export function StorePosWorkspace() {
   });
   const [memberPhone, setMemberPhone] = useState('');
   const [memberNameInput, setMemberNameInput] = useState('');
+  const [memberConfirmed, setMemberConfirmed] = useState(false);
   const [pointsToRedeem, setPointsToRedeem] = useState(0);
   const [appliedVoucherId, setAppliedVoucherId] = useState<string | undefined>(undefined);
 
@@ -103,6 +113,16 @@ export function StorePosWorkspace() {
     setToastMsg(msg);
     window.setTimeout(() => setToastMsg(null), 3200);
   };
+
+  const actorForActions = currentEmployee ??
+    db.employees[0] ?? {
+      id: 'pos-operator',
+      name: '值班人員',
+      title: 'Staff',
+      role: 'staff' as const,
+      patternHash: '',
+      active: true,
+    };
 
   const sortedCategories = useMemo(
     () => [...db.categories].sort((a, b) => a.sortOrder - b.sortOrder),
@@ -144,6 +164,17 @@ export function StorePosWorkspace() {
     return map;
   }, [db.orders]);
 
+  const pendingLineCount = useMemo(
+    () =>
+      db.orders.filter(
+        (o) =>
+          o.source === 'liff' &&
+          o.status !== 'voided' &&
+          (o.status === 'pending' || o.status === 'preparing' || o.paid === false)
+      ).length,
+    [db.orders]
+  );
+
   const currentSelectionOrders = useMemo(() => {
     return db.orders.filter((o) => {
       if (o.status === 'voided') return false;
@@ -158,7 +189,8 @@ export function StorePosWorkspace() {
 
   const filteredOrdersList = useMemo(() => {
     return db.orders.filter((o) => {
-      if (orderFilter === 'active') return o.status === 'pending' || o.status === 'preparing';
+      if (orderFilter === 'line') return o.source === 'liff';
+      if (orderFilter === 'takeout_pos') return o.type === 'takeout' && o.source !== 'liff';
       if (orderFilter === 'unpaid') return o.status !== 'voided' && o.paid === false;
       if (orderFilter === 'completed') return o.status === 'completed';
       if (orderFilter === 'voided') return o.status === 'voided';
@@ -171,12 +203,19 @@ export function StorePosWorkspace() {
     [lookupMemberByPhone, memberPhone]
   );
 
+  const handleMemberPhoneChange = (phone: string) => {
+    setMemberPhone(phone);
+    setMemberConfirmed(false);
+    setPointsToRedeem(0);
+    setAppliedVoucherId(undefined);
+  };
+
   const { total } = useMemo(
     () =>
       calculateOrderTotals(
         cartItems,
         discountConfig,
-        pointsToRedeem,
+        memberConfirmed ? pointsToRedeem : 0,
         db.settings.pointsEarnPerAmount,
         db.settings.pointsRedeemValue
       ),
@@ -185,15 +224,60 @@ export function StorePosWorkspace() {
       db.settings.pointsEarnPerAmount,
       db.settings.pointsRedeemValue,
       discountConfig,
+      memberConfirmed,
       pointsToRedeem,
     ]
   );
+
+  const reportStats = useMemo(() => {
+    const valid = db.orders.filter((o) => o.status !== 'voided');
+    const voided = db.orders.filter((o) => o.status === 'voided');
+    const revenue = valid.reduce((s, o) => s + o.total, 0);
+    const count = valid.length;
+    const avg = count > 0 ? Math.round(revenue / count) : 0;
+
+    const byPayment: Record<PaymentMethod, number> = { cash: 0, card: 0, line_pay: 0 };
+    const byChannel = { dineIn: 0, takeoutPos: 0, lineOnline: 0 };
+    const productMap = new Map<string, { name: string; qty: number; revenue: number }>();
+
+    for (const o of valid) {
+      byPayment[o.paymentMethod] += o.total;
+      if (o.source === 'liff') byChannel.lineOnline += o.total;
+      else if (o.type === 'takeout') byChannel.takeoutPos += o.total;
+      else byChannel.dineIn += o.total;
+
+      for (const item of o.items) {
+        const cur = productMap.get(item.productId) ?? {
+          name: item.productName,
+          qty: 0,
+          revenue: 0,
+        };
+        cur.qty += item.quantity;
+        cur.revenue += item.lineTotal;
+        productMap.set(item.productId, cur);
+      }
+    }
+
+    return {
+      revenue,
+      count,
+      avg,
+      voidCount: voided.length,
+      voidAmount: voided.reduce((s, o) => s + o.total, 0),
+      byPayment,
+      byChannel,
+      topProducts: Array.from(productMap.values())
+        .sort((a, b) => b.qty - a.qty)
+        .slice(0, 8),
+    };
+  }, [db.orders]);
 
   const resetCart = () => {
     setCartItems([]);
     setDiscountConfig({ type: 'none', value: 0 });
     setMemberPhone('');
     setMemberNameInput('');
+    setMemberConfirmed(false);
     setPointsToRedeem(0);
     setAppliedVoucherId(undefined);
   };
@@ -226,6 +310,30 @@ export function StorePosWorkspace() {
     );
   };
 
+  const handleToggleItemComp = (itemId: string) => {
+    setCartItems((prev) =>
+      prev.map((item) => {
+        if (item.id !== itemId) return item;
+        if (item.isComplimentary) {
+          const orig = item.originalUnitPrice ?? item.unitPrice;
+          return {
+            ...item,
+            isComplimentary: false,
+            unitPrice: orig,
+            lineTotal: orig * item.quantity,
+          };
+        }
+        return {
+          ...item,
+          isComplimentary: true,
+          originalUnitPrice: item.originalUnitPrice ?? item.unitPrice,
+          unitPrice: 0,
+          lineTotal: 0,
+        };
+      })
+    );
+  };
+
   const handleHoldOrder = (label: string) => {
     if (cartItems.length === 0) return;
     holdOrder({
@@ -245,8 +353,7 @@ export function StorePosWorkspace() {
     setOrderType(held.type);
     setTableNo(held.tableNo);
     setDiscountConfig(held.discountConfig);
-    setMemberPhone(held.memberPhone || '');
-    setPointsToRedeem(0);
+    handleMemberPhoneChange(held.memberPhone || '');
     deleteHeldOrder(held.id);
     setHeldDrawerOpen(false);
     setWorkspaceMode('pos');
@@ -258,15 +365,22 @@ export function StorePosWorkspace() {
     cashReceived?: number,
     paid = true
   ) => {
+    const canApplyExistingMember = Boolean(matchedMember && memberConfirmed);
+    const effectivePhone = matchedMember
+      ? canApplyExistingMember
+        ? matchedMember.phone
+        : undefined
+      : memberPhone.trim() || undefined;
+
     const result = await checkoutOrder({
       type: orderType,
       tableNo,
       items: cartItems,
       discountConfig,
-      memberPhone: memberPhone.trim() || undefined,
-      memberName: memberNameInput.trim() || undefined,
-      pointsToRedeem,
-      appliedVoucherId,
+      memberPhone: effectivePhone,
+      memberName: !matchedMember ? memberNameInput.trim() || undefined : undefined,
+      pointsToRedeem: canApplyExistingMember ? pointsToRedeem : 0,
+      appliedVoucherId: canApplyExistingMember ? appliedVoucherId : undefined,
       paymentMethod,
       cashReceived,
       paid,
@@ -289,6 +403,19 @@ export function StorePosWorkspace() {
         `庫存警告：${result.lowStockTriggered.map((p) => p.name).join('、')} 已低於安全庫存`
       );
     }
+  };
+
+  const handleSettleTableOrders = () => {
+    const unpaid = currentSelectionOrders.filter((o) => o.paid === false);
+    if (unpaid.length === 0) return;
+    for (const o of unpaid) {
+      markOrderPaid(o.id, 'cash', o.total);
+    }
+    const sum = unpaid.reduce((s, o) => s + o.total, 0);
+    if (db.settings.cashDrawerEnabled) {
+      void triggerCashDrawerPulse().catch(() => undefined);
+    }
+    showToast(`已完成 ${tableNo} 共 ${unpaid.length} 筆結帳收款 NT$${sum}`);
   };
 
   if (!hydrated) {
@@ -341,8 +468,10 @@ export function StorePosWorkspace() {
     );
   }
 
+  const onlineAccepting = db.settings.isOpen && db.settings.takeoutEnabled;
+
   return (
-    <div className="min-h-dvh flex flex-col bg-cream-100">
+    <div className="min-h-dvh flex flex-col bg-cream-100 pb-6">
       <TopNav onOpenShiftSwitch={() => setShowShiftModal(true)} />
 
       {activeStore && !activeStore.onboardingCompleted && <StoreOnboardingWizard />}
@@ -363,6 +492,21 @@ export function StorePosWorkspace() {
         />
       )}
 
+      {showCashDrawerAuth && (
+        <AuthModal
+          mode="manager-elevate"
+          title="驗證開啟電子錢櫃"
+          subtitle="請繪製九宮格圖形鎖或切換輸入員工 PIN 碼以彈開錢櫃"
+          onCancel={() => setShowCashDrawerAuth(false)}
+          onSuccess={async (emp) => {
+            setShowCashDrawerAuth(false);
+            logCashDrawerOpen(emp);
+            const res = await triggerCashDrawerPulse();
+            showToast(`${emp.name} 驗證通過：${res.message}`);
+          }}
+        />
+      )}
+
       {toastMsg && (
         <div
           role="status"
@@ -373,7 +517,7 @@ export function StorePosWorkspace() {
         </div>
       )}
 
-      {/* Top Mode Bar */}
+      {/* Top Intuitive Mode & Online Order Switch Bar */}
       <div className="max-w-[1600px] w-full mx-auto px-3 sm:px-5 pt-3">
         <div className="rounded-3xl bg-white/95 border border-stone-200/80 p-2.5 shadow-soft flex flex-wrap items-center justify-between gap-2.5">
           <div className="flex flex-wrap items-center gap-1.5">
@@ -392,7 +536,13 @@ export function StorePosWorkspace() {
 
             <button
               type="button"
-              onClick={() => setWorkspaceMode('pos')}
+              onClick={() => {
+                setOrderType('dine-in');
+                if (!tableNo || tableNo === '外帶自取') {
+                  setTableNo(activeTables[0]?.name || '1桌');
+                }
+                setWorkspaceMode('pos');
+              }}
               className={`min-h-[44px] px-4 rounded-2xl text-xs sm:text-sm font-bold flex items-center gap-1.5 transition-all cursor-pointer ${
                 workspaceMode === 'pos' && orderType === 'dine-in'
                   ? 'bg-espresso-900 text-white shadow-sm'
@@ -400,34 +550,28 @@ export function StorePosWorkspace() {
               }`}
             >
               <UtensilsCrossed className="w-4 h-4" />
-              <span>點餐畫面 ({orderType === 'dine-in' ? tableNo : '切換內用'})</span>
+              <span>內用點餐 ({orderType === 'dine-in' ? tableNo : '選桌'})</span>
             </button>
 
-            {db.settings.takeoutEnabled && (
-              <button
-                type="button"
-                onClick={handleSelectTakeout}
-                className={`min-h-[44px] px-4 rounded-2xl text-xs sm:text-sm font-bold flex items-center gap-1.5 transition-all cursor-pointer ${
-                  workspaceMode === 'pos' && orderType === 'takeout'
-                    ? 'bg-amberwarm-600 text-white shadow-sm'
-                    : 'bg-cream-100 text-espresso-800 hover:bg-cream-200'
-                }`}
-              >
-                <ShoppingBag className="w-4 h-4" />
-                <span>外帶點餐</span>
-                {(tableStats.get('__takeout__')?.active ?? 0) > 0 && (
-                  <span className="px-1.5 py-0.5 rounded-full bg-espresso-900 text-white text-[10px] tabular-nums">
-                    {tableStats.get('__takeout__')?.active}
-                  </span>
-                )}
-              </button>
-            )}
-          </div>
-
-          <div className="flex items-center gap-2 shrink-0">
             <button
               type="button"
-              onClick={() => setWorkspaceMode('orders')}
+              onClick={handleSelectTakeout}
+              className={`min-h-[44px] px-4 rounded-2xl text-xs sm:text-sm font-bold flex items-center gap-1.5 transition-all cursor-pointer ${
+                workspaceMode === 'pos' && orderType === 'takeout'
+                  ? 'bg-amberwarm-600 text-white shadow-sm'
+                  : 'bg-cream-100 text-espresso-800 hover:bg-cream-200'
+              }`}
+            >
+              <ShoppingBag className="w-4 h-4" />
+              <span>現場外帶</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                setWorkspaceMode('orders');
+                if (pendingLineCount > 0) setOrderFilter('line');
+              }}
               className={`min-h-[44px] px-4 rounded-2xl text-xs sm:text-sm font-bold flex items-center gap-1.5 transition-all cursor-pointer ${
                 workspaceMode === 'orders'
                   ? 'bg-espresso-900 text-white shadow-sm'
@@ -435,10 +579,52 @@ export function StorePosWorkspace() {
               }`}
             >
               <ReceiptText className="w-4 h-4" />
-              <span>訂單管理</span>
-              <span className="px-1.5 py-0.5 rounded-full bg-white text-espresso-900 text-[11px] tabular-nums">
-                {db.orders.length}
-              </span>
+              <span>外帶 &amp; LINE 訂單</span>
+              {pendingLineCount > 0 && (
+                <span className="px-1.5 py-0.5 rounded-full bg-[#06C755] text-white text-[10px] font-extrabold tabular-nums">
+                  LINE {pendingLineCount}
+                </span>
+              )}
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setWorkspaceMode('reports')}
+              className={`min-h-[44px] px-4 rounded-2xl text-xs sm:text-sm font-bold flex items-center gap-1.5 transition-all cursor-pointer ${
+                workspaceMode === 'reports'
+                  ? 'bg-espresso-900 text-white shadow-sm'
+                  : 'bg-cream-100 text-espresso-800 hover:bg-cream-200'
+              }`}
+            >
+              <BarChart3 className="w-4 h-4" />
+              <span>營業報表</span>
+            </button>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            {/* Online Order Accept Toggle */}
+            <button
+              type="button"
+              onClick={() => {
+                const nextEnabled = !onlineAccepting;
+                updateSettings(
+                  { isOpen: true, takeoutEnabled: nextEnabled },
+                  actorForActions
+                );
+                showToast(
+                  nextEnabled
+                    ? '已開啟 LINE 線上點餐接單'
+                    : '已暫停 LINE 線上點餐（顧客僅能瀏覽菜單）'
+                );
+              }}
+              className={`min-h-[44px] px-3.5 rounded-2xl border text-xs font-bold flex items-center gap-2 transition-all cursor-pointer ${
+                onlineAccepting
+                  ? 'bg-emerald-50 border-emerald-300 text-emerald-800 hover:bg-emerald-100'
+                  : 'bg-red-50 border-red-200 text-red-700 hover:bg-red-100'
+              }`}
+            >
+              <Power className="w-3.5 h-3.5" />
+              <span>{onlineAccepting ? '線上接單：開啟中' : '線上接單：已暫停'}</span>
             </button>
 
             <Link
@@ -452,16 +638,16 @@ export function StorePosWorkspace() {
         </div>
       </div>
 
-      {/* MODE 1: INTERACTIVE FLOORPLAN TABLE MAP (PDF Page 1) */}
+      {/* MODE 1: INTERACTIVE FLOORPLAN TABLE MAP */}
       {workspaceMode === 'tables' && (
         <main className="flex-1 max-w-[1600px] w-full mx-auto p-3 sm:p-5 flex flex-col gap-4">
           <div className="rounded-3xl bg-white/95 border border-stone-200/80 p-4 flex flex-wrap items-center justify-between gap-3 shadow-soft">
             <div>
               <h1 className="text-lg font-extrabold text-espresso-900">
-                門市桌位平面圖（點擊桌號立即入座點餐）
+                門市桌位平面圖（點擊桌號立即入座／加點／結帳）
               </h1>
               <p className="text-xs text-espresso-500">
-                暖琥珀標示為進行中／待收款桌位，白色為空桌；如需調整桌位擺設可至「總後台 → 拉桌位圖設計」拖曳配置
+                暖琥珀標示為進行中／待收款桌位，白色為空桌；若有顧客外帶或 LINE 點餐請切換上方「現場外帶」或「外帶 &amp; LINE 訂單」
               </p>
             </div>
             <div className="flex items-center gap-3 text-xs font-bold">
@@ -524,15 +710,15 @@ export function StorePosWorkspace() {
         </main>
       )}
 
-      {/* MODE 2: DUDU-STYLE ORDERING UI (PDF Page 2) */}
+      {/* MODE 2: DINE-IN & TAKEOUT COUNTER ORDERING */}
       {workspaceMode === 'pos' && (
-        <main className="flex-1 max-w-[1600px] w-full mx-auto p-3 sm:p-5 grid grid-cols-1 lg:grid-cols-12 gap-4 lg:gap-5 lg:h-[calc(100dvh-134px)]">
-          {/* Left Menu Area (3-col product cards) */}
+        <main className="flex-1 max-w-[1600px] w-full mx-auto p-3 sm:p-5 grid grid-cols-1 lg:grid-cols-12 gap-4 lg:gap-5 lg:h-[calc(100dvh-195px)]">
+          {/* Left Menu Area */}
           <section aria-label="商品目錄" className="lg:col-span-8 flex flex-col min-h-0 gap-3.5">
             {currentSelectionOrders.length > 0 && (
               <div className="rounded-2xl bg-amberwarm-50 border border-amberwarm-200 px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
                 <div className="flex items-center gap-2 text-espresso-800 font-semibold">
-                  <Clock className="w-4 h-4 text-amberwarm-700" />
+                  <Clock className="w-4 h-4 text-amberwarm-700 shrink-0" />
                   <span>
                     {orderType === 'dine-in' ? `${tableNo}` : '外帶'} 目前有{' '}
                     <span className="font-extrabold tabular-nums">
@@ -544,13 +730,25 @@ export function StorePosWorkspace() {
                       .join('、')}
                   </span>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => setWorkspaceMode('orders')}
-                  className="font-bold text-amberwarm-700 hover:underline cursor-pointer"
-                >
-                  前往訂單管理處理 →
-                </button>
+                <div className="flex items-center gap-2">
+                  {orderType === 'dine-in' &&
+                    currentSelectionOrders.some((o) => o.paid === false) && (
+                      <button
+                        type="button"
+                        onClick={handleSettleTableOrders}
+                        className="px-3 py-1.5 rounded-xl bg-espresso-900 text-white font-bold cursor-pointer"
+                      >
+                        一鍵完成本桌收款
+                      </button>
+                    )}
+                  <button
+                    type="button"
+                    onClick={() => setWorkspaceMode('orders')}
+                    className="font-bold text-amberwarm-700 hover:underline cursor-pointer"
+                  >
+                    訂單明細 →
+                  </button>
+                </div>
               </div>
             )}
 
@@ -565,6 +763,31 @@ export function StorePosWorkspace() {
                   aria-label="搜尋餐點"
                   className="w-full min-h-[46px] pl-11 pr-4 rounded-3xl bg-white/95 border border-stone-200/80 text-sm text-espresso-900 placeholder:text-espresso-400 shadow-xs focus:outline-none focus-visible:ring-2 focus-visible:ring-amberwarm-600"
                 />
+              </div>
+
+              <div className="flex items-center gap-1 bg-white p-1 rounded-2xl border border-stone-200">
+                <button
+                  type="button"
+                  onClick={() => setOrderType('dine-in')}
+                  className={`min-h-[38px] px-3 rounded-xl text-xs font-bold cursor-pointer ${
+                    orderType === 'dine-in'
+                      ? 'bg-espresso-900 text-white'
+                      : 'text-espresso-600 hover:bg-cream-100'
+                  }`}
+                >
+                  內用
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setOrderType('takeout')}
+                  className={`min-h-[38px] px-3 rounded-xl text-xs font-bold cursor-pointer ${
+                    orderType === 'takeout'
+                      ? 'bg-amberwarm-600 text-white'
+                      : 'text-espresso-600 hover:bg-cream-100'
+                  }`}
+                >
+                  外帶
+                </button>
               </div>
             </div>
 
@@ -604,7 +827,7 @@ export function StorePosWorkspace() {
               ))}
             </div>
 
-            {/* 3-Column Product Grid matching Page 2 Wireframe */}
+            {/* Product Grid */}
             <div className="flex-1 overflow-y-auto pr-1">
               <div className="grid grid-cols-2 sm:grid-cols-3 gap-3 sm:gap-4 pb-4">
                 {filteredProducts.map((product) => {
@@ -670,23 +893,25 @@ export function StorePosWorkspace() {
               </div>
             </div>
 
-            {/* Bottom Quick Table Switch Bar (Page 2 bottom wireframes) */}
-            <div className="rounded-3xl bg-white/90 border border-stone-200/80 p-2 flex items-center gap-1.5 overflow-x-auto shrink-0">
-              {activeTables.map((tbl) => (
-                <button
-                  key={tbl.id}
-                  type="button"
-                  onClick={() => handleSelectTable(tbl.name)}
-                  className={`min-h-[38px] px-3 rounded-xl text-xs font-bold whitespace-nowrap cursor-pointer ${
-                    orderType === 'dine-in' && tableNo === tbl.name
-                      ? 'bg-espresso-900 text-white'
-                      : 'bg-cream-100 text-espresso-700 hover:bg-cream-200'
-                  }`}
-                >
-                  {tbl.name}
-                </button>
-              ))}
-            </div>
+            {/* Bottom Quick Table Switch Bar */}
+            {orderType === 'dine-in' && activeTables.length > 0 && (
+              <div className="rounded-3xl bg-white/90 border border-stone-200/80 p-2 flex items-center gap-1.5 overflow-x-auto shrink-0">
+                {activeTables.map((tbl) => (
+                  <button
+                    key={tbl.id}
+                    type="button"
+                    onClick={() => handleSelectTable(tbl.name)}
+                    className={`min-h-[38px] px-3 rounded-xl text-xs font-bold whitespace-nowrap cursor-pointer ${
+                      tableNo === tbl.name
+                        ? 'bg-espresso-900 text-white'
+                        : 'bg-cream-100 text-espresso-700 hover:bg-cream-200'
+                    }`}
+                  >
+                    {tbl.name}
+                  </button>
+                ))}
+              </div>
+            )}
           </section>
 
           {/* Right Cart Panel */}
@@ -698,14 +923,17 @@ export function StorePosWorkspace() {
               discountConfig={discountConfig}
               setDiscountConfig={setDiscountConfig}
               memberPhone={memberPhone}
-              setMemberPhone={setMemberPhone}
+              onMemberPhoneChange={handleMemberPhoneChange}
               matchedMember={matchedMember}
+              memberConfirmed={memberConfirmed}
+              onConfirmMember={setMemberConfirmed}
               pointsToRedeem={pointsToRedeem}
               setPointsToRedeem={setPointsToRedeem}
               appliedVoucherId={appliedVoucherId}
               onSelectVoucher={setAppliedVoucherId}
               heldCount={db.heldOrders.length}
               onUpdateQty={handleUpdateQty}
+              onToggleItemComp={handleToggleItemComp}
               onRemoveItem={(id) =>
                 setCartItems((prev) => prev.filter((item) => item.id !== id))
               }
@@ -718,14 +946,14 @@ export function StorePosWorkspace() {
         </main>
       )}
 
-      {/* MODE 3: ORDER MANAGEMENT */}
+      {/* MODE 3: ORDERS MANAGEMENT (Separated POS Takeout vs LINE Online vs Dine-in) */}
       {workspaceMode === 'orders' && (
         <main className="flex-1 max-w-[1600px] w-full mx-auto p-3 sm:p-5 space-y-4">
           <div className="rounded-3xl bg-white border border-stone-200/80 p-4 shadow-soft flex flex-wrap items-center justify-between gap-3">
             <div>
-              <h1 className="text-lg font-bold text-espresso-900">即時訂單管理中心</h1>
+              <h1 className="text-lg font-bold text-espresso-900">即時訂單接單與收款中心</h1>
               <p className="text-xs text-espresso-500">
-                可查看內用各桌、外帶與 LINE 線上點餐訂單、推進出餐狀態、補收款或列印廚房單/收據
+                清楚區分「LINE 線上單」、「現場外帶單」與「內用桌邊單」，支援一鍵製作、完成出餐、補收款與列印
               </p>
             </div>
 
@@ -733,8 +961,12 @@ export function StorePosWorkspace() {
               {[
                 { id: 'all' as const, label: `全部 (${db.orders.length})` },
                 {
-                  id: 'active' as const,
-                  label: `製作中/待做 (${db.orders.filter((o) => o.status === 'pending' || o.status === 'preparing').length})`,
+                  id: 'line' as const,
+                  label: `LINE 訂單 (${db.orders.filter((o) => o.source === 'liff').length})`,
+                },
+                {
+                  id: 'takeout_pos' as const,
+                  label: `現場外帶 (${db.orders.filter((o) => o.type === 'takeout' && o.source !== 'liff').length})`,
                 },
                 {
                   id: 'unpaid' as const,
@@ -769,8 +1001,12 @@ export function StorePosWorkspace() {
             {filteredOrdersList.map((ord) => (
               <div
                 key={ord.id}
-                className={`rounded-3xl bg-white border border-stone-200/80 p-5 shadow-soft flex flex-col justify-between gap-4 ${
-                  ord.status === 'voided' ? 'opacity-60' : ''
+                className={`rounded-3xl bg-white border p-5 shadow-soft flex flex-col justify-between gap-4 ${
+                  ord.status === 'voided'
+                    ? 'opacity-60 border-stone-200'
+                    : ord.source === 'liff'
+                    ? 'border-[#06C755]/45'
+                    : 'border-stone-200/80'
                 }`}
               >
                 <div className="space-y-3">
@@ -783,13 +1019,14 @@ export function StorePosWorkspace() {
                         {ord.type === 'dine-in' ? `內用 ${ord.tableNo}` : ord.tableNo}
                       </span>
                       {ord.source === 'liff' && (
-                        <span className="px-2 py-0.5 rounded-full bg-[#06C755]/15 text-[#059643] text-[11px] font-bold">
-                          LINE 線上點餐
+                        <span className="px-2 py-0.5 rounded-full bg-[#06C755]/15 text-[#059643] text-[11px] font-bold inline-flex items-center gap-1">
+                          <Smartphone className="w-3 h-3" />
+                          {ord.type === 'dine-in' ? 'LINE 桌邊掃碼' : 'LINE 外帶'}
                         </span>
                       )}
                       {ord.paid === false && ord.status !== 'voided' && (
                         <span className="px-2 py-0.5 rounded-full bg-red-100 text-red-700 text-[11px] font-bold">
-                          尚未收款
+                          待櫃檯收款
                         </span>
                       )}
                     </div>
@@ -814,6 +1051,13 @@ export function StorePosWorkspace() {
                         : '已作廢'}
                     </span>
                   </div>
+
+                  {ord.memberName && (
+                    <div className="text-xs font-semibold text-espresso-600">
+                      顧客：{ord.memberName}
+                      {ord.memberPhone ? ` (${ord.memberPhone})` : ''}
+                    </div>
+                  )}
 
                   <div className="rounded-2xl bg-cream-50 p-3 space-y-1.5 text-xs">
                     {ord.items.map((item) => (
@@ -875,6 +1119,9 @@ export function StorePosWorkspace() {
                       type="button"
                       onClick={() => {
                         markOrderPaid(ord.id, 'cash', ord.total);
+                        if (db.settings.cashDrawerEnabled) {
+                          void triggerCashDrawerPulse().catch(() => undefined);
+                        }
                         showToast(`單號 #${ord.orderNumber} 已完成收款 NT$${ord.total}`);
                       }}
                       className="flex-1 min-h-[42px] px-3 rounded-2xl bg-espresso-900 text-white text-xs font-bold hover:bg-espresso-700 flex items-center justify-center gap-1 cursor-pointer"
@@ -918,6 +1165,140 @@ export function StorePosWorkspace() {
         </main>
       )}
 
+      {/* MODE 4: POS SALES REPORTS */}
+      {workspaceMode === 'reports' && (
+        <main className="flex-1 max-w-[1600px] w-full mx-auto p-3 sm:p-5 space-y-5">
+          <div className="rounded-3xl bg-white border border-stone-200/80 p-5 shadow-soft flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h1 className="text-lg font-extrabold text-espresso-900">即時營業報表總覽</h1>
+              <p className="text-xs text-espresso-500 mt-0.5">
+                彙整門市今日所有有效訂單、點餐通路來源、付款方式比例與熱銷商品排行
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={async () => {
+                await triggerDailyReportLine(actorForActions);
+                showToast('已觸發今日打烊業績日報推播至已綁定之 LINE 員工與店長');
+              }}
+              className="min-h-[44px] px-4 rounded-2xl bg-[#06C755] hover:opacity-90 text-white text-xs sm:text-sm font-bold flex items-center gap-2 cursor-pointer shadow-sm"
+            >
+              <Send className="w-4 h-4" />
+              一鍵推播日報表至 LINE
+            </button>
+          </div>
+
+          {/* KPI Cards */}
+          <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+            {[
+              { label: '實收營業總額', value: `NT$${reportStats.revenue.toLocaleString()}` },
+              { label: '有效訂單數', value: `${reportStats.count} 筆` },
+              { label: '平均客單價', value: `NT$${reportStats.avg.toLocaleString()}` },
+              {
+                label: '作廢單數 / 金額',
+                value: `${reportStats.voidCount} 筆 ($${reportStats.voidAmount})`,
+              },
+            ].map((card) => (
+              <div
+                key={card.label}
+                className="rounded-3xl bg-white border border-stone-200/80 p-5 shadow-soft"
+              >
+                <div className="text-xs font-semibold text-espresso-500">{card.label}</div>
+                <div className="text-2xl font-extrabold text-espresso-900 tabular-nums mt-1.5">
+                  {card.value}
+                </div>
+              </div>
+            ))}
+          </div>
+
+          <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
+            {/* Channel Breakdown */}
+            <div className="rounded-3xl bg-white border border-stone-200/80 p-5 shadow-soft space-y-3">
+              <h2 className="text-sm font-bold text-espresso-900">點餐通路營收佔比</h2>
+              <div className="space-y-2.5 text-xs">
+                {[
+                  { label: '內用桌位點餐', val: reportStats.byChannel.dineIn },
+                  { label: '現場外帶自取', val: reportStats.byChannel.takeoutPos },
+                  { label: 'LINE 線上點餐 (LIFF)', val: reportStats.byChannel.lineOnline },
+                ].map((row) => (
+                  <div
+                    key={row.label}
+                    className="flex items-center justify-between p-3 rounded-2xl bg-cream-50"
+                  >
+                    <span className="font-bold text-espresso-800">{row.label}</span>
+                    <span className="font-extrabold text-espresso-900 tabular-nums">
+                      NT${row.val.toLocaleString()}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            </div>
+
+            {/* Payment Breakdown */}
+            <div className="rounded-3xl bg-white border border-stone-200/80 p-5 shadow-soft space-y-3">
+              <h2 className="text-sm font-bold text-espresso-900">付款方式統計</h2>
+              <div className="space-y-2.5 text-xs">
+                {(Object.keys(PAYMENT_LABEL) as PaymentMethod[]).map((m) => (
+                  <div
+                    key={m}
+                    className="flex items-center justify-between p-3 rounded-2xl bg-cream-50"
+                  >
+                    <span className="font-bold text-espresso-800">{PAYMENT_LABEL[m]}</span>
+                    <span className="font-extrabold text-espresso-900 tabular-nums">
+                      NT${reportStats.byPayment[m].toLocaleString()}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            </div>
+
+            {/* Top Products */}
+            <div className="rounded-3xl bg-white border border-stone-200/80 p-5 shadow-soft space-y-3">
+              <h2 className="text-sm font-bold text-espresso-900">熱銷品項排行 Top 8</h2>
+              {reportStats.topProducts.length === 0 ? (
+                <p className="text-xs text-espresso-400">尚無銷售紀錄</p>
+              ) : (
+                <div className="space-y-2 text-xs">
+                  {reportStats.topProducts.map((item, idx) => (
+                    <div
+                      key={item.name}
+                      className="flex items-center justify-between py-1.5 border-b border-stone-100 last:border-b-0"
+                    >
+                      <span className="font-bold text-espresso-900 truncate pr-2">
+                        {idx + 1}. {item.name}
+                      </span>
+                      <span className="text-espresso-600 font-semibold tabular-nums shrink-0">
+                        {item.qty} 份 · NT${item.revenue}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          </div>
+        </main>
+      )}
+
+      {/* Optional Bottom Hardware Bar: Open Cash Drawer (Requires Pattern or PIN) */}
+      {db.settings.cashDrawerEnabled && (
+        <div className="max-w-[1600px] w-full mx-auto px-3 sm:px-5 pt-2">
+          <div className="rounded-2xl bg-white/95 border border-stone-200/80 px-4 py-2.5 shadow-soft flex items-center justify-between gap-3">
+            <div className="flex items-center gap-2 text-xs text-espresso-600">
+              <Archive className="w-4 h-4 text-amberwarm-600" />
+              <span className="font-semibold">已啟用電子錢櫃連動（安全稽核模式）</span>
+            </div>
+            <button
+              type="button"
+              onClick={() => setShowCashDrawerAuth(true)}
+              className="min-h-[42px] px-4 rounded-xl bg-espresso-900 hover:bg-espresso-700 text-white text-xs font-bold flex items-center gap-1.5 cursor-pointer"
+            >
+              <Archive className="w-4 h-4 text-amberwarm-100" />
+              開啟錢櫃（需圖形鎖／PIN 驗證）
+            </button>
+          </div>
+        </div>
+      )}
+
       {/* POS Modals */}
       <ModifierModal
         product={modifierProduct}
@@ -937,9 +1318,12 @@ export function StorePosWorkspace() {
         open={checkoutOpen}
         total={total}
         memberPhone={memberPhone}
-        onMemberPhoneChange={setMemberPhone}
+        onMemberPhoneChange={handleMemberPhoneChange}
         memberNameInput={memberNameInput}
         onMemberNameInputChange={setMemberNameInput}
+        matchedMemberName={matchedMember?.name}
+        memberConfirmed={memberConfirmed}
+        onConfirmMember={setMemberConfirmed}
         hasExistingMember={Boolean(matchedMember)}
         onClose={() => setCheckoutOpen(false)}
         onConfirmCheckout={handleConfirmCheckout}

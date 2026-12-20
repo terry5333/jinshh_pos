@@ -62,6 +62,8 @@ export interface OrderItem {
   productId: string;
   productName: string;
   unitPrice: number;
+  originalUnitPrice?: number;
+  isComplimentary?: boolean;
   quantity: number;
   selectedModifiers: SelectedModifier[];
   note?: string;
@@ -75,8 +77,9 @@ export type OrderStatus = 'pending' | 'preparing' | 'completed' | 'voided';
 export type OrderSource = 'pos' | 'liff';
 
 export interface DiscountConfig {
-  type: 'none' | 'percent' | 'fixed';
+  type: 'none' | 'percent' | 'fixed' | 'comp';
   value: number;
+  reason?: string;
 }
 
 export interface Order {
@@ -259,6 +262,7 @@ export type AuditAction =
   | 'UPDATE_FLOORPLAN'
   | 'LINE_RICHMENU_SYNC'
   | 'BIND_LINE_STAFF'
+  | 'OPEN_CASH_DRAWER'
   | 'ADMIN_STORE_UPDATE'
   | 'RESET_DEMO';
 

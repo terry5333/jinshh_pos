@@ -13,6 +13,9 @@ interface CheckoutModalProps {
   onMemberPhoneChange: (phone: string) => void;
   memberNameInput: string;
   onMemberNameInputChange: (name: string) => void;
+  matchedMemberName?: string;
+  memberConfirmed: boolean;
+  onConfirmMember: (confirmed: boolean) => void;
   hasExistingMember: boolean;
   onClose: () => void;
   onConfirmCheckout: (
@@ -31,6 +34,9 @@ export function CheckoutModal({
   onMemberPhoneChange,
   memberNameInput,
   onMemberNameInputChange,
+  matchedMemberName,
+  memberConfirmed,
+  onConfirmMember,
   hasExistingMember,
   onClose,
   onConfirmCheckout,
@@ -212,15 +218,34 @@ export function CheckoutModal({
                 title="會員手機號碼"
                 maxLength={10}
               />
-              {!hasExistingMember && memberPhone.trim().length > 0 && (
-                <input
-                  type="text"
-                  value={memberNameInput}
-                  onChange={(e) => onMemberNameInputChange(e.target.value)}
-                  placeholder="新會員稱呼 (選填)"
-                  aria-label="新會員稱呼"
-                  className="min-h-[46px] px-3.5 rounded-2xl bg-white border border-stone-200 text-sm focus:outline-none focus-visible:ring-2 focus-visible:ring-amberwarm-600"
-                />
+              {hasExistingMember && matchedMemberName ? (
+                <div className="min-h-[46px] px-3.5 rounded-2xl bg-white border border-stone-200 flex items-center justify-between gap-2 text-xs">
+                  <span className="font-bold text-espresso-900 truncate">
+                    會員：{matchedMemberName}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => onConfirmMember(!memberConfirmed)}
+                    className={`px-2.5 py-1 rounded-xl font-bold cursor-pointer shrink-0 ${
+                      memberConfirmed
+                        ? 'bg-emerald-600 text-white'
+                        : 'bg-amberwarm-100 text-amberwarm-700'
+                    }`}
+                  >
+                    {memberConfirmed ? '已確認本人 ✓' : '點此確認'}
+                  </button>
+                </div>
+              ) : (
+                memberPhone.trim().length > 0 && (
+                  <input
+                    type="text"
+                    value={memberNameInput}
+                    onChange={(e) => onMemberNameInputChange(e.target.value)}
+                    placeholder="新會員稱呼 (選填)"
+                    aria-label="新會員稱呼"
+                    className="min-h-[46px] px-3.5 rounded-2xl bg-white border border-stone-200 text-sm focus:outline-none focus-visible:ring-2 focus-visible:ring-amberwarm-600"
+                  />
+                )
               )}
             </div>
           </div>
