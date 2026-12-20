@@ -9,11 +9,16 @@ import React, {
   useRef,
   useState,
 } from 'react';
+import { usePathname } from 'next/navigation';
 import { hashPattern } from './crypto';
 import {
+  fetchLegacyMainStateOnce,
   isFirebaseConfigured,
+  pushPlatformMetaRemote,
   pushPosStateRemote,
-  subscribePosStateRemote,
+  pushStoreTenantRemote,
+  subscribeAllStoresRemote,
+  subscribePlatformMetaRemote,
 } from './firebase';
 import {
   buildDailyReportFlexMessage,
@@ -21,7 +26,11 @@ import {
   buildReceiptFlexMessage,
 } from './lineFlex';
 import {
+  createInitialPlatformState,
   createInitialSeedState,
+  createStoreTenantSeed,
+  DEFAULT_STORE_ID,
+  INITIAL_BRAND_NEWS,
   INITIAL_MODIFIER_TEMPLATES,
   INITIAL_POINT_TRANSACTIONS,
   INITIAL_SETTINGS,
@@ -30,6 +39,7 @@ import {
 import type {
   AuditAction,
   AuditLog,
+  BrandNewsItem,
   Category,
   DiningTable,
   DiscountConfig,
@@ -44,15 +54,20 @@ import type {
   OrderStatus,
   OrderType,
   PaymentMethod,
+  PlatformDatabaseState,
   PointTransaction,
   PosDatabaseState,
   Product,
+  StoreLineConfig,
   StoreSettings,
+  StoreTenant,
 } from '@/types/pos';
 
-const STORAGE_KEY = 'warmpos_db_v2';
+const STORAGE_KEY = 'warmpos_platform_v3';
+const ACTIVE_STORE_KEY = 'warmpos_active_store_id';
 const SESSION_EMP_KEY = 'warmpos_active_employee_id';
-const CHANNEL_NAME = 'warmpos_realtime_sync_v1';
+const CHANNEL_NAME = 'warmpos_platform_sync_v3';
+const RESERVED_FIRST_SEGMENTS = new Set(['admin', 'pos', 'kds', 'setting', 'liff', 'api', '']);
 
 interface CheckoutPayload {
   type: OrderType;
@@ -74,14 +89,64 @@ interface CheckoutResult {
 }
 
 interface PosContextValue {
+  platform: PlatformDatabaseState;
+  stores: StoreTenant[];
+  activeStoreId: string;
+  activeStore: StoreTenant | null;
+  storeNotFound: boolean;
+  setActiveStoreId: (storeId: string) => void;
   db: PosDatabaseState;
   hydrated: boolean;
   syncMode: 'firebase' | 'local';
   currentEmployee: Employee | null;
   lowStockProducts: Product[];
   unlockWithPattern: (pattern: string) => Employee | null;
+  unlockWithPin: (pin: string) => Employee | null;
   verifyManagerPattern: (pattern: string) => Employee | null;
   lockSystem: () => void;
+  createStoreTenant: (input: {
+    id: string;
+    storeName: string;
+    storeCode: string;
+    password: string;
+    copyDefaultMenu?: boolean;
+  }) => StoreTenant;
+  updateStoreMeta: (
+    storeId: string,
+    patch: { storeCode?: string; password?: string; onboardingCompleted?: boolean }
+  ) => void;
+  updateStoreLineConfig: (storeId: string, patch: Partial<StoreLineConfig>) => void;
+  updateStoreFloorplan: (tables: DiningTable[], actor?: Employee) => void;
+  updateBrandNews: (news: BrandNewsItem[]) => void;
+  verifyStoreOnboardingLogin: (storeId: string, storeCode: string, password: string) => boolean;
+  completeStoreOnboarding: (payload: {
+    manager: {
+      name: string;
+      title: string;
+      pin: string;
+      pattern: string;
+      lineUserId?: string;
+      lineBindCode?: string;
+    };
+    staff: Array<{
+      name: string;
+      title: string;
+      pin: string;
+      pattern: string;
+      lineUserId?: string;
+      lineBindCode?: string;
+    }>;
+    hardware: {
+      kdsEnabled: boolean;
+      printerEnabled: boolean;
+      printerName?: string;
+      cashDrawerEnabled: boolean;
+    };
+  }) => void;
+  updateEmployeeDetails: (
+    employeeId: string,
+    patch: Partial<Pick<Employee, 'name' | 'title' | 'lineUserId' | 'lineDisplayName' | 'pinHash' | 'patternHash' | 'active'>>
+  ) => void;
   checkoutOrder: (payload: CheckoutPayload) => Promise<CheckoutResult>;
   submitLiffOrder: (payload: {
     tableNo: string;
@@ -172,7 +237,15 @@ interface PosContextValue {
     manager: Employee
   ) => void;
   createEmployee: (
-    input: { name: string; title: string; role: EmployeeRole; pattern: string },
+    input: {
+      name: string;
+      title: string;
+      role: EmployeeRole;
+      pattern: string;
+      pin?: string;
+      lineUserId?: string;
+      lineBindCode?: string;
+    },
     manager: Employee
   ) => void;
   lookupMemberByPhone: (phone: string) => Member | undefined;
@@ -216,7 +289,16 @@ function normalizePosState(raw: Partial<PosDatabaseState>): PosDatabaseState {
       ? raw.modifierTemplates
       : INITIAL_MODIFIER_TEMPLATES,
     products: Array.isArray(raw.products) ? raw.products : seed.products,
-    tables: Array.isArray(raw.tables) ? raw.tables : INITIAL_TABLES,
+    tables: Array.isArray(raw.tables)
+      ? raw.tables.map((t, idx) => ({
+          ...t,
+          shape: t.shape ?? 'square',
+          x: typeof t.x === 'number' ? t.x : 8 + (idx % 4) * 23,
+          y: typeof t.y === 'number' ? t.y : 10 + Math.floor(idx / 4) * 30,
+          width: typeof t.width === 'number' ? t.width : 17,
+          height: typeof t.height === 'number' ? t.height : 22,
+        }))
+      : INITIAL_TABLES,
     settings: raw.settings
       ? {
           ...INITIAL_SETTINGS,
@@ -239,6 +321,57 @@ function normalizePosState(raw: Partial<PosDatabaseState>): PosDatabaseState {
     auditLogs: Array.isArray(raw.auditLogs) ? raw.auditLogs : seed.auditLogs,
     linePreviews: Array.isArray(raw.linePreviews) ? raw.linePreviews : [],
     orderSequence: typeof raw.orderSequence === 'number' ? raw.orderSequence : seed.orderSequence,
+  };
+}
+
+function normalizeStoreTenant(raw: Partial<StoreTenant>, fallbackId: string): StoreTenant {
+  const seed = createInitialPlatformState().stores[DEFAULT_STORE_ID];
+  const id = raw.id || fallbackId;
+  return {
+    id,
+    storeCode: raw.storeCode || id.toUpperCase().slice(0, 6),
+    storePasswordHash: raw.storePasswordHash || seed.storePasswordHash,
+    storePasswordHint: raw.storePasswordHint ?? '1234',
+    onboardingCompleted:
+      typeof raw.onboardingCompleted === 'boolean' ? raw.onboardingCompleted : true,
+    createdAt: typeof raw.createdAt === 'number' ? raw.createdAt : Date.now(),
+    lineConfig: {
+      channelId: raw.lineConfig?.channelId ?? '',
+      channelSecret: raw.lineConfig?.channelSecret ?? '',
+      channelAccessToken: raw.lineConfig?.channelAccessToken ?? '',
+      liffId: raw.lineConfig?.liffId ?? '',
+      oaBasicId: raw.lineConfig?.oaBasicId ?? '',
+      managerLineUserId: raw.lineConfig?.managerLineUserId ?? '',
+      preBindRichMenuId: raw.lineConfig?.preBindRichMenuId,
+      postBindRichMenuId: raw.lineConfig?.postBindRichMenuId,
+      richMenuSyncedAt: raw.lineConfig?.richMenuSyncedAt,
+    },
+    brandNews: Array.isArray(raw.brandNews) ? raw.brandNews : INITIAL_BRAND_NEWS,
+    db: normalizePosState(raw.db ?? {}),
+  };
+}
+
+function normalizePlatformState(raw: Partial<PlatformDatabaseState>): PlatformDatabaseState {
+  const seed = createInitialPlatformState();
+  const storesMap: Record<string, StoreTenant> = {};
+  if (raw.stores && typeof raw.stores === 'object') {
+    for (const [k, v] of Object.entries(raw.stores)) {
+      if (v) {
+        storesMap[k] = normalizeStoreTenant(v, k);
+      }
+    }
+  }
+  if (Object.keys(storesMap).length === 0) {
+    return seed;
+  }
+  const defaultId =
+    raw.defaultStoreId && storesMap[raw.defaultStoreId]
+      ? raw.defaultStoreId
+      : Object.keys(storesMap)[0];
+  return {
+    stores: storesMap,
+    defaultStoreId: defaultId,
+    updatedAt: typeof raw.updatedAt === 'number' ? raw.updatedAt : Date.now(),
   };
 }
 
@@ -268,25 +401,66 @@ export function calculateOrderTotals(
 }
 
 export function PosProvider({ children }: { children: React.ReactNode }) {
-  const [db, setDb] = useState<PosDatabaseState>(() => createInitialSeedState());
+  const pathname = usePathname();
+  const [platform, setPlatform] = useState<PlatformDatabaseState>(() =>
+    createInitialPlatformState()
+  );
+  const [selectedStoreId, setSelectedStoreId] = useState<string>(DEFAULT_STORE_ID);
   const [hydrated, setHydrated] = useState(false);
   const [currentEmployeeId, setCurrentEmployeeId] = useState<string | null>(null);
   const syncMode: 'firebase' | 'local' = isFirebaseConfigured() ? 'firebase' : 'local';
 
+  // Detect `/[storeId]/...` route automatically
+  const routeStoreId = useMemo(() => {
+    if (!pathname) return null;
+    const first = pathname.split('/').filter(Boolean)[0] ?? '';
+    if (!first || RESERVED_FIRST_SEGMENTS.has(first)) return null;
+    return first;
+  }, [pathname]);
+
+  const activeStoreId = routeStoreId || selectedStoreId || platform.defaultStoreId;
+  const activeStore = platform.stores[activeStoreId] ?? null;
+  const storeNotFound = Boolean(hydrated && routeStoreId && !platform.stores[routeStoreId]);
+  const db = useMemo(
+    () => activeStore?.db ?? createInitialSeedState(),
+    [activeStore]
+  );
+
   const channelRef = useRef<BroadcastChannel | null>(null);
+  const platformRef = useRef<PlatformDatabaseState>(platform);
+  platformRef.current = platform;
+  const activeStoreIdRef = useRef<string>(activeStoreId);
+  activeStoreIdRef.current = activeStoreId;
   const dbRef = useRef<PosDatabaseState>(db);
   dbRef.current = db;
+  const legacyMigratedRef = useRef(false);
+
+  const setActiveStoreId = useCallback((storeId: string) => {
+    setSelectedStoreId(storeId);
+    try {
+      window.localStorage.setItem(ACTIVE_STORE_KEY, storeId);
+    } catch {
+      // ignore
+    }
+  }, []);
 
   useEffect(() => {
     try {
       const saved = window.localStorage.getItem(STORAGE_KEY);
       if (saved) {
-        const parsed = normalizePosState(JSON.parse(saved) as Partial<PosDatabaseState>);
-        setDb(parsed);
-        dbRef.current = parsed;
+        const parsed = normalizePlatformState(
+          JSON.parse(saved) as Partial<PlatformDatabaseState>
+        );
+        setPlatform(parsed);
+        platformRef.current = parsed;
       } else {
-        const seed = createInitialSeedState();
+        const seed = createInitialPlatformState();
         window.localStorage.setItem(STORAGE_KEY, JSON.stringify(seed));
+      }
+
+      const savedStoreId = window.localStorage.getItem(ACTIVE_STORE_KEY);
+      if (savedStoreId) {
+        setSelectedStoreId(savedStoreId);
       }
 
       const savedEmp = window.sessionStorage.getItem(SESSION_EMP_KEY);
@@ -306,8 +480,10 @@ export function PosProvider({ children }: { children: React.ReactNode }) {
       const ch = new BroadcastChannel(CHANNEL_NAME);
       channelRef.current = ch;
       ch.onmessage = (event) => {
-        if (event.data?.type === 'STATE_UPDATE' && event.data.payload) {
-          setDb(normalizePosState(event.data.payload as Partial<PosDatabaseState>));
+        if (event.data?.type === 'PLATFORM_UPDATE' && event.data.payload) {
+          setPlatform(
+            normalizePlatformState(event.data.payload as Partial<PlatformDatabaseState>)
+          );
         }
       };
     }
@@ -315,7 +491,9 @@ export function PosProvider({ children }: { children: React.ReactNode }) {
     const onStorage = (e: StorageEvent) => {
       if (e.key === STORAGE_KEY && e.newValue) {
         try {
-          setDb(normalizePosState(JSON.parse(e.newValue) as Partial<PosDatabaseState>));
+          setPlatform(
+            normalizePlatformState(JSON.parse(e.newValue) as Partial<PlatformDatabaseState>)
+          );
         } catch {
           // ignore malformed external write
         }
@@ -331,42 +509,153 @@ export function PosProvider({ children }: { children: React.ReactNode }) {
 
   useEffect(() => {
     if (!isFirebaseConfigured()) return;
-    const unsub = subscribePosStateRemote(
-      (remoteState) => {
-        const normalized = normalizePosState(remoteState);
-        setDb(normalized);
-        try {
-          window.localStorage.setItem(STORAGE_KEY, JSON.stringify(normalized));
-        } catch {
-          // ignore quota error
+    const unsubStores = subscribeAllStoresRemote(
+      (remoteStores) => {
+        const keys = Object.keys(remoteStores);
+        if (keys.length === 0) {
+          if (!legacyMigratedRef.current) {
+            legacyMigratedRef.current = true;
+            void fetchLegacyMainStateOnce()
+              .then((legacy) => {
+                const base = createInitialPlatformState();
+                const target = base.stores[DEFAULT_STORE_ID];
+                if (legacy) {
+                  target.db = normalizePosState(legacy);
+                }
+                void pushStoreTenantRemote(target);
+                void pushPlatformMetaRemote({
+                  defaultStoreId: DEFAULT_STORE_ID,
+                  storeIds: [DEFAULT_STORE_ID],
+                  updatedAt: Date.now(),
+                });
+              })
+              .catch(() => {
+                const seedStore = createInitialPlatformState().stores[DEFAULT_STORE_ID];
+                void pushStoreTenantRemote(seedStore);
+              });
+          }
+          return;
         }
+        setPlatform((prev) => {
+          const normalizedStores: Record<string, StoreTenant> = {};
+          for (const [id, st] of Object.entries(remoteStores)) {
+            normalizedStores[id] = normalizeStoreTenant(st, id);
+          }
+          const next: PlatformDatabaseState = {
+            stores: normalizedStores,
+            defaultStoreId:
+              normalizedStores[prev.defaultStoreId]
+                ? prev.defaultStoreId
+                : normalizedStores[DEFAULT_STORE_ID]
+                ? DEFAULT_STORE_ID
+                : keys[0],
+            updatedAt: Date.now(),
+          };
+          platformRef.current = next;
+          try {
+            window.localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
+          } catch {
+            // ignore quota
+          }
+          return next;
+        });
       },
       (err) => {
-        console.warn('Firestore sync warning:', err.message);
+        console.warn('Firestore stores sync warning:', err.message);
       }
     );
+
+    const unsubMeta = subscribePlatformMetaRemote(
+      (meta) => {
+        if (meta.defaultStoreId) {
+          setPlatform((prev) =>
+            prev.stores[meta.defaultStoreId]
+              ? { ...prev, defaultStoreId: meta.defaultStoreId }
+              : prev
+          );
+        }
+      },
+      () => {
+        // ignore optional meta warning
+      }
+    );
+
     return () => {
-      unsub?.();
+      unsubStores?.();
+      unsubMeta?.();
     };
   }, []);
 
-  const commitState = useCallback((updater: (prev: PosDatabaseState) => PosDatabaseState) => {
-    const next = updater(dbRef.current);
-    dbRef.current = next;
-    setDb(next);
-    try {
-      window.localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
-      channelRef.current?.postMessage({ type: 'STATE_UPDATE', payload: next });
-    } catch {
-      // ignore storage errors
-    }
-    if (isFirebaseConfigured()) {
-      void pushPosStateRemote(next).catch((err) => {
-        console.warn('Firestore push failed:', err);
-      });
-    }
-    return next;
-  }, []);
+  const commitPlatform = useCallback(
+    (
+      updater: (prev: PlatformDatabaseState) => PlatformDatabaseState,
+      changedStoreId?: string
+    ) => {
+      const next = updater(platformRef.current);
+      platformRef.current = next;
+      setPlatform(next);
+      try {
+        window.localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
+        channelRef.current?.postMessage({ type: 'PLATFORM_UPDATE', payload: next });
+      } catch {
+        // ignore storage errors
+      }
+      if (isFirebaseConfigured()) {
+        if (changedStoreId && next.stores[changedStoreId]) {
+          void pushStoreTenantRemote(next.stores[changedStoreId]).catch((err) => {
+            console.warn('Firestore store push failed:', err);
+          });
+          if (changedStoreId === next.defaultStoreId) {
+            void pushPosStateRemote(next.stores[changedStoreId].db).catch(() => {
+              // ignore mirror error
+            });
+          }
+        }
+        void pushPlatformMetaRemote({
+          defaultStoreId: next.defaultStoreId,
+          storeIds: Object.keys(next.stores),
+          updatedAt: next.updatedAt,
+        }).catch(() => {
+          // ignore meta error
+        });
+      }
+      return next;
+    },
+    []
+  );
+
+  const commitStore = useCallback(
+    (storeId: string, updater: (prev: StoreTenant) => StoreTenant) => {
+      let updatedStore!: StoreTenant;
+      commitPlatform((prev) => {
+        const currentStore = prev.stores[storeId] ?? createInitialPlatformState().stores[DEFAULT_STORE_ID];
+        updatedStore = updater(currentStore);
+        return {
+          ...prev,
+          stores: {
+            ...prev.stores,
+            [storeId]: updatedStore,
+          },
+          updatedAt: Date.now(),
+        };
+      }, storeId);
+      return updatedStore;
+    },
+    [commitPlatform]
+  );
+
+  const commitState = useCallback(
+    (updater: (prev: PosDatabaseState) => PosDatabaseState) => {
+      const sid = activeStoreIdRef.current;
+      const store = commitStore(sid, (prevStore) => ({
+        ...prevStore,
+        db: updater(prevStore.db),
+      }));
+      dbRef.current = store.db;
+      return store.db;
+    },
+    [commitStore]
+  );
 
   const currentEmployee = useMemo(
     () => db.employees.find((e) => e.id === currentEmployeeId && e.active) ?? null,
@@ -421,6 +710,38 @@ export function PosProvider({ children }: { children: React.ReactNode }) {
     [commitState, currentEmployeeId]
   );
 
+  const unlockWithPin = useCallback(
+    (pin: string): Employee | null => {
+      const targetHash = hashPattern(pin);
+      const matched = dbRef.current.employees.find(
+        (emp) => emp.active && emp.pinHash === targetHash
+      );
+      if (!matched) return null;
+
+      const isSwitch = Boolean(currentEmployeeId && currentEmployeeId !== matched.id);
+      setCurrentEmployeeId(matched.id);
+      try {
+        window.sessionStorage.setItem(SESSION_EMP_KEY, matched.id);
+      } catch {
+        // ignore
+      }
+
+      commitState((prev) => ({
+        ...prev,
+        auditLogs: appendAudit(
+          prev.auditLogs,
+          matched,
+          isSwitch ? 'SHIFT_SWITCH' : 'LOGIN',
+          matched.id,
+          `${matched.name} 使用 PIN 碼${isSwitch ? '切換交班' : '登入系統'}`
+        ),
+      }));
+
+      return matched;
+    },
+    [commitState, currentEmployeeId]
+  );
+
   const verifyManagerPattern = useCallback((pattern: string): Employee | null => {
     const targetHash = hashPattern(pattern);
     return (
@@ -429,6 +750,231 @@ export function PosProvider({ children }: { children: React.ReactNode }) {
       ) ?? null
     );
   }, []);
+
+  const createStoreTenant = useCallback(
+    (input: {
+      id: string;
+      storeName: string;
+      storeCode: string;
+      password: string;
+      copyDefaultMenu?: boolean;
+    }): StoreTenant => {
+      const cleanId =
+        input.id
+          .toLowerCase()
+          .replace(/[^a-z0-9-_]/g, '')
+          .slice(0, 32) || `store-${Date.now().toString(36)}`;
+      const uniqueId = platformRef.current.stores[cleanId]
+        ? `${cleanId}-${Date.now().toString(36).slice(-4)}`
+        : cleanId;
+      const newStore = createStoreTenantSeed({
+        id: uniqueId,
+        storeName: input.storeName.trim() || '新開幕門市',
+        storeCode: input.storeCode.trim() || uniqueId.toUpperCase(),
+        password: input.password.trim() || '1234',
+        onboardingCompleted: false,
+        emptyMenu: input.copyDefaultMenu === false,
+      });
+
+      commitPlatform(
+        (prev) => ({
+          ...prev,
+          stores: {
+            ...prev.stores,
+            [newStore.id]: newStore,
+          },
+          updatedAt: Date.now(),
+        }),
+        newStore.id
+      );
+
+      return newStore;
+    },
+    [commitPlatform]
+  );
+
+  const updateStoreMeta = useCallback(
+    (
+      storeId: string,
+      patch: { storeCode?: string; password?: string; onboardingCompleted?: boolean }
+    ) => {
+      commitStore(storeId, (prev) => ({
+        ...prev,
+        storeCode: patch.storeCode !== undefined ? patch.storeCode.trim().toUpperCase() : prev.storeCode,
+        storePasswordHash:
+          patch.password !== undefined && patch.password.trim()
+            ? hashPattern(patch.password.trim())
+            : prev.storePasswordHash,
+        storePasswordHint:
+          patch.password !== undefined && patch.password.trim()
+            ? patch.password.trim()
+            : prev.storePasswordHint,
+        onboardingCompleted:
+          patch.onboardingCompleted !== undefined
+            ? patch.onboardingCompleted
+            : prev.onboardingCompleted,
+      }));
+    },
+    [commitStore]
+  );
+
+  const updateStoreLineConfig = useCallback(
+    (storeId: string, patch: Partial<StoreLineConfig>) => {
+      commitStore(storeId, (prev) => ({
+        ...prev,
+        lineConfig: {
+          ...prev.lineConfig,
+          ...patch,
+        },
+      }));
+    },
+    [commitStore]
+  );
+
+  const updateStoreFloorplan = useCallback(
+    (tables: DiningTable[], actor?: Employee) => {
+      const fallbackActor =
+        actor ?? dbRef.current.employees[0] ?? { id: 'admin', name: '平台管理員' };
+      commitState((prev) => ({
+        ...prev,
+        tables,
+        auditLogs: appendAudit(
+          prev.auditLogs,
+          fallbackActor,
+          'UPDATE_FLOORPLAN',
+          'floorplan',
+          `更新門市桌位平面圖（共 ${tables.length} 桌）`
+        ),
+      }));
+    },
+    [commitState]
+  );
+
+  const updateBrandNews = useCallback(
+    (news: BrandNewsItem[]) => {
+      const sid = activeStoreIdRef.current;
+      commitStore(sid, (prev) => ({
+        ...prev,
+        brandNews: news,
+      }));
+    },
+    [commitStore]
+  );
+
+  const verifyStoreOnboardingLogin = useCallback(
+    (storeId: string, storeCode: string, password: string): boolean => {
+      const st = platformRef.current.stores[storeId];
+      if (!st) return false;
+      const codeMatch =
+        st.storeCode.trim().toUpperCase() === storeCode.trim().toUpperCase();
+      const passMatch = st.storePasswordHash === hashPattern(password.trim());
+      return codeMatch && passMatch;
+    },
+    []
+  );
+
+  const completeStoreOnboarding = useCallback(
+    (payload: {
+      manager: {
+        name: string;
+        title: string;
+        pin: string;
+        pattern: string;
+        lineUserId?: string;
+        lineBindCode?: string;
+      };
+      staff: Array<{
+        name: string;
+        title: string;
+        pin: string;
+        pattern: string;
+        lineUserId?: string;
+        lineBindCode?: string;
+      }>;
+      hardware: {
+        kdsEnabled: boolean;
+        printerEnabled: boolean;
+        printerName?: string;
+        cashDrawerEnabled: boolean;
+      };
+    }) => {
+      const sid = activeStoreIdRef.current;
+      const mgrEmp: Employee = {
+        id: makeId('emp-mgr'),
+        name: payload.manager.name.trim() || '門市店長',
+        title: payload.manager.title.trim() || '門市店長',
+        role: 'manager',
+        patternHash: hashPattern(payload.manager.pattern),
+        pinHash: hashPattern(payload.manager.pin),
+        lineUserId: payload.manager.lineUserId,
+        lineBindCode: payload.manager.lineBindCode || `MGR-${sid.toUpperCase()}`,
+        isStoreManager: true,
+        active: true,
+      };
+      const staffEmps: Employee[] = payload.staff.map((st, idx) => ({
+        id: makeId(`emp-st-${idx}`),
+        name: st.name.trim() || `店員 ${idx + 1}`,
+        title: st.title.trim() || '門市夥伴',
+        role: 'staff',
+        patternHash: hashPattern(st.pattern),
+        pinHash: hashPattern(st.pin),
+        lineUserId: st.lineUserId,
+        lineBindCode: st.lineBindCode || `EMP-${idx + 1}-${sid.toUpperCase()}`,
+        isStoreManager: false,
+        active: true,
+      }));
+      const employeesList = [mgrEmp, ...staffEmps];
+
+      commitStore(sid, (prev) => ({
+        ...prev,
+        onboardingCompleted: true,
+        lineConfig: payload.manager.lineUserId
+          ? { ...prev.lineConfig, managerLineUserId: payload.manager.lineUserId }
+          : prev.lineConfig,
+        db: {
+          ...prev.db,
+          employees: employeesList,
+          settings: {
+            ...prev.db.settings,
+            kdsEnabled: payload.hardware.kdsEnabled,
+            printerEnabled: payload.hardware.printerEnabled,
+            printerName: payload.hardware.printerName || prev.db.settings.printerName,
+            cashDrawerEnabled: payload.hardware.cashDrawerEnabled,
+          },
+          auditLogs: appendAudit(
+            prev.db.auditLogs,
+            mgrEmp,
+            'SETUP_ONBOARDING',
+            sid,
+            `完成首次開站設定：店長 ${mgrEmp.name}、員工 ${staffEmps.length} 位、KDS=${payload.hardware.kdsEnabled ? '開啟' : '關閉'}`
+          ),
+        },
+      }));
+
+      setCurrentEmployeeId(mgrEmp.id);
+      try {
+        window.sessionStorage.setItem(SESSION_EMP_KEY, mgrEmp.id);
+      } catch {
+        // ignore
+      }
+    },
+    [commitStore]
+  );
+
+  const updateEmployeeDetails = useCallback(
+    (
+      employeeId: string,
+      patch: Partial<Pick<Employee, 'name' | 'title' | 'lineUserId' | 'lineDisplayName' | 'pinHash' | 'patternHash' | 'active'>>
+    ) => {
+      commitState((prev) => ({
+        ...prev,
+        employees: prev.employees.map((e) =>
+          e.id === employeeId ? { ...e, ...patch } : e
+        ),
+      }));
+    },
+    [commitState]
+  );
 
   const lockSystem = useCallback(() => {
     setCurrentEmployeeId(null);
@@ -620,6 +1166,7 @@ export function PosProvider({ children }: { children: React.ReactNode }) {
         };
       });
 
+      const storeLineConfig = platformRef.current.stores[activeStoreIdRef.current]?.lineConfig;
       const receiptFlex = buildReceiptFlexMessage(createdOrder, updatedMemberPoints);
       const receiptPreview = await postLineApi(
         '/api/line/send-receipt',
@@ -629,6 +1176,7 @@ export function PosProvider({ children }: { children: React.ReactNode }) {
           lineUserId: createdOrder.memberPhone
             ? dbRef.current.members.find((m) => m.phone === createdOrder.memberPhone)?.lineUserId
             : undefined,
+          lineConfig: storeLineConfig,
           flexPayload: receiptFlex,
         },
         {
@@ -653,6 +1201,7 @@ export function PosProvider({ children }: { children: React.ReactNode }) {
           {
             kind: 'low_stock',
             products: crossedLowStock,
+            lineConfig: storeLineConfig,
             flexPayload: lowFlex,
           },
           {
@@ -1436,7 +1985,15 @@ export function PosProvider({ children }: { children: React.ReactNode }) {
 
   const createEmployee = useCallback(
     (
-      input: { name: string; title: string; role: EmployeeRole; pattern: string },
+      input: {
+        name: string;
+        title: string;
+        role: EmployeeRole;
+        pattern: string;
+        pin?: string;
+        lineUserId?: string;
+        lineBindCode?: string;
+      },
       manager: Employee
     ) => {
       const newEmp: Employee = {
@@ -1445,6 +2002,9 @@ export function PosProvider({ children }: { children: React.ReactNode }) {
         title: input.title.trim() || (input.role === 'manager' ? '值班店長' : '門市夥伴'),
         role: input.role,
         patternHash: hashPattern(input.pattern),
+        pinHash: input.pin ? hashPattern(input.pin) : undefined,
+        lineUserId: input.lineUserId,
+        lineBindCode: input.lineBindCode || `EMP-${Date.now().toString(36).slice(-4).toUpperCase()}`,
         active: true,
       };
       commitState((prev) => ({
@@ -1501,10 +2061,28 @@ export function PosProvider({ children }: { children: React.ReactNode }) {
         topProducts,
       });
 
+      const staffMap = new Map<string, { orderCount: number; revenue: number }>();
+      for (const ord of validOrders) {
+        const prevStaff = staffMap.get(ord.staffId) ?? { orderCount: 0, revenue: 0 };
+        prevStaff.orderCount += 1;
+        prevStaff.revenue += ord.total;
+        staffMap.set(ord.staffId, prevStaff);
+      }
+      const staffSummaries = current.employees
+        .filter((e) => e.active && e.lineUserId)
+        .map((e) => ({
+          staffId: e.id,
+          staffName: e.name,
+          lineUserId: e.lineUserId,
+          orderCount: staffMap.get(e.id)?.orderCount ?? 0,
+          revenue: staffMap.get(e.id)?.revenue ?? 0,
+        }));
+
+      const storeLineConfig = platformRef.current.stores[activeStoreIdRef.current]?.lineConfig;
       const preview = await postLineApi(
-        '/api/line/notify-manager',
+        '/api/line/daily-report',
         {
-          kind: 'daily_report',
+          storeName: current.settings.storeName,
           report: {
             dateLabel,
             totalRevenue,
@@ -1514,12 +2092,14 @@ export function PosProvider({ children }: { children: React.ReactNode }) {
             voidAmount,
             topProducts,
           },
+          staffSummaries,
+          lineConfig: storeLineConfig,
           flexPayload,
         },
         {
           id: makeId('line'),
           kind: 'daily_report',
-          recipient: '門市店長 LINE',
+          recipient: '門市店長與綁定人員 LINE',
           mode: 'mock',
           sentAt: Date.now(),
           flexPayload,
@@ -1535,7 +2115,7 @@ export function PosProvider({ children }: { children: React.ReactNode }) {
           manager,
           'LINE_DAILY_REPORT',
           'daily_report',
-          `推播打烊日報表至店長 LINE (營收 NT$${totalRevenue} / ${orderCount} 單)`
+          `推播打烊日報表與個人業績至 LINE (營收 NT$${totalRevenue} / ${orderCount} 單)`
         ),
       }));
 
@@ -1551,11 +2131,13 @@ export function PosProvider({ children }: { children: React.ReactNode }) {
       );
       if (low.length === 0) return null;
       const flexPayload = buildLowStockFlexMessage(low);
+      const storeLineConfig = platformRef.current.stores[activeStoreIdRef.current]?.lineConfig;
       const preview = await postLineApi(
         '/api/line/notify-manager',
         {
           kind: 'low_stock',
           products: low,
+          lineConfig: storeLineConfig,
           flexPayload,
         },
         {
@@ -1585,26 +2167,52 @@ export function PosProvider({ children }: { children: React.ReactNode }) {
     [commitState, postLineApi]
   );
 
+  const stores = useMemo(() => Object.values(platform.stores), [platform.stores]);
+
   const resetDemoData = useCallback(() => {
-    const fresh = createInitialSeedState();
-    commitState(() => fresh);
+    const sid = activeStoreIdRef.current;
+    const current = platformRef.current.stores[sid];
+    const fresh = createStoreTenantSeed({
+      id: sid,
+      storeName: current?.db.settings.storeName || '金山隆蒜味肉羹',
+      storeCode: current?.storeCode || 'JSH01',
+      password: current?.storePasswordHint || '1234',
+      onboardingCompleted: true,
+      emptyMenu: false,
+    });
+    commitStore(sid, () => fresh);
     setCurrentEmployeeId(null);
     try {
       window.sessionStorage.removeItem(SESSION_EMP_KEY);
     } catch {
       // ignore
     }
-  }, [commitState]);
+  }, [commitStore]);
 
   const value: PosContextValue = {
+    platform,
+    stores,
+    activeStoreId,
+    activeStore,
+    storeNotFound,
+    setActiveStoreId,
     db,
     hydrated,
     syncMode,
     currentEmployee,
     lowStockProducts,
     unlockWithPattern,
+    unlockWithPin,
     verifyManagerPattern,
     lockSystem,
+    createStoreTenant,
+    updateStoreMeta,
+    updateStoreLineConfig,
+    updateStoreFloorplan,
+    updateBrandNews,
+    verifyStoreOnboardingLogin,
+    completeStoreOnboarding,
+    updateEmployeeDetails,
     checkoutOrder,
     submitLiffOrder,
     redeemProductWithPoints,

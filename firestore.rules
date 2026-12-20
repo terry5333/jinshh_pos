@@ -6,20 +6,27 @@ service cloud.firestore {
   //
   // Collection: warmpos_state
   // Document ID: main
+  //   Legacy single-store state document (mirrored for default store).
+  //
+  // Collection: warmpos_platform
+  // Document ID: meta
   // Fields:
-  //   - employees: list (required, <= 100)
-  //   - categories: list (required, <= 50)
-  //   - modifierTemplates: list (optional/required, <= 100)
-  //   - products: list (required, <= 300)
-  //   - tables: list (optional/required, <= 100)
-  //   - settings: map (optional/required)
-  //   - orders: list (required, <= 1000)
-  //   - heldOrders: list (required, <= 200)
-  //   - members: list (required, <= 1000)
-  //   - pointTransactions: list (optional/required, <= 2000)
-  //   - auditLogs: list (required, <= 500)
-  //   - linePreviews: list (required, <= 100)
-  //   - orderSequence: int (required, >= 1)
+  //   - defaultStoreId: string (required, 1..64 chars)
+  //   - storeIds: list (required, <= 50 strings)
+  //   - updatedAt: number (required, > 0)
+  //
+  // Collection: warmpos_stores
+  // Document ID: {storeId}
+  // Fields:
+  //   - id: string (required, matches storeId, 1..64 chars)
+  //   - storeCode: string (required, 1..32 chars)
+  //   - storePasswordHash: string (required, 1..128 chars)
+  //   - storePasswordHint: string (optional, <= 64 chars)
+  //   - onboardingCompleted: bool (required)
+  //   - createdAt: number (required)
+  //   - lineConfig: map (required)
+  //   - brandNews: list (required, <= 50)
+  //   - db: map (required, PosDatabaseState with bounded lists)
   //
   // ===============================================================
 
@@ -29,12 +36,12 @@ service cloud.firestore {
       return request.auth != null;
     }
 
-    function hasRequiredFields(fields) {
-      return request.resource.data.keys().hasAll(fields);
+    function hasRequiredFields(data, fields) {
+      return data.keys().hasAll(fields);
     }
 
-    function hasOnlyAllowedFields(fields) {
-      return request.resource.data.keys().hasOnly(fields);
+    function hasOnlyAllowedFields(data, fields) {
+      return data.keys().hasOnly(fields);
     }
 
     function isValidList(list, maxSize) {
@@ -68,8 +75,9 @@ service cloud.firestore {
         'linePreviews',
         'orderSequence'
       ];
-      return hasOnlyAllowedFields(allowedFields) &&
-        hasRequiredFields(requiredFields) &&
+      return data is map &&
+        hasOnlyAllowedFields(data, allowedFields) &&
+        hasRequiredFields(data, requiredFields) &&
         isValidList(data.employees, 100) &&
         isValidList(data.categories, 50) &&
         (!('modifierTemplates' in data) || isValidList(data.modifierTemplates, 100)) &&
@@ -86,11 +94,80 @@ service cloud.firestore {
         data.orderSequence >= 1;
     }
 
-    // Prototype Rule: Requires Firebase Auth session (e.g., Anonymous/Staff Auth)
-    // and enforces strict top-level schema & bounded list sizes on warmpos_state/main.
+    function isValidPlatformMeta(data) {
+      let requiredFields = ['defaultStoreId', 'storeIds', 'updatedAt'];
+      let allowedFields = ['defaultStoreId', 'storeIds', 'updatedAt'];
+      return data is map &&
+        hasOnlyAllowedFields(data, allowedFields) &&
+        hasRequiredFields(data, requiredFields) &&
+        data.defaultStoreId is string &&
+        data.defaultStoreId.size() >= 1 &&
+        data.defaultStoreId.size() <= 64 &&
+        isValidList(data.storeIds, 50) &&
+        data.updatedAt is number &&
+        data.updatedAt > 0;
+    }
+
+    function isValidStoreTenant(storeId, data) {
+      let requiredFields = [
+        'id',
+        'storeCode',
+        'storePasswordHash',
+        'onboardingCompleted',
+        'createdAt',
+        'lineConfig',
+        'brandNews',
+        'db'
+      ];
+      let allowedFields = [
+        'id',
+        'storeCode',
+        'storePasswordHash',
+        'storePasswordHint',
+        'onboardingCompleted',
+        'createdAt',
+        'lineConfig',
+        'brandNews',
+        'db'
+      ];
+      return data is map &&
+        hasOnlyAllowedFields(data, allowedFields) &&
+        hasRequiredFields(data, requiredFields) &&
+        data.id is string &&
+        data.id == storeId &&
+        data.id.size() >= 1 &&
+        data.id.size() <= 64 &&
+        data.storeCode is string &&
+        data.storeCode.size() >= 1 &&
+        data.storeCode.size() <= 32 &&
+        data.storePasswordHash is string &&
+        data.storePasswordHash.size() >= 1 &&
+        data.storePasswordHash.size() <= 128 &&
+        (!('storePasswordHint' in data) || (data.storePasswordHint is string && data.storePasswordHint.size() <= 64)) &&
+        data.onboardingCompleted is bool &&
+        data.createdAt is number &&
+        data.lineConfig is map &&
+        isValidList(data.brandNews, 50) &&
+        isValidPosState(data.db);
+    }
+
+    // Prototype Rules: Require Firebase Auth session (Anonymous/Staff Auth)
+    // and enforce strict schema & bounded list sizes.
     match /warmpos_state/main {
       allow read: if isAuthenticated();
       allow create, update: if isAuthenticated() && isValidPosState(request.resource.data);
+      allow delete: if false;
+    }
+
+    match /warmpos_platform/meta {
+      allow read: if isAuthenticated();
+      allow create, update: if isAuthenticated() && isValidPlatformMeta(request.resource.data);
+      allow delete: if false;
+    }
+
+    match /warmpos_stores/{storeId} {
+      allow read: if isAuthenticated();
+      allow create, update: if isAuthenticated() && isValidStoreTenant(storeId, request.resource.data);
       allow delete: if false;
     }
 

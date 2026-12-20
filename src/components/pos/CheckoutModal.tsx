@@ -3,6 +3,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { X, Banknote, CreditCard, Smartphone, CheckCircle2 } from 'lucide-react';
 import { usePos } from '@/lib/store';
+import { NumericInput } from '@/components/common/VirtualNumericKeypad';
 import type { PaymentMethod } from '@/types/pos';
 
 interface CheckoutModalProps {
@@ -144,17 +145,19 @@ export function CheckoutModal({
           {paymentMethod === 'cash' && (
             <div className="rounded-3xl bg-cream-50 border border-stone-200/80 p-4 space-y-3">
               <div className="flex items-center justify-between gap-3">
-                <label htmlFor="cash-received-input" className="text-sm font-bold text-espresso-900">
+                <span className="text-sm font-bold text-espresso-900">
                   實收現金
-                </label>
-                <input
-                  id="cash-received-input"
-                  type="number"
-                  min={0}
-                  value={cashInput}
-                  onChange={(e) => setCashInput(e.target.value)}
-                  className="w-40 min-h-[46px] px-4 rounded-2xl bg-white border border-stone-300 text-right text-lg font-bold text-espresso-900 tabular-nums focus:outline-none focus-visible:ring-2 focus-visible:ring-amberwarm-600"
-                />
+                </span>
+                <div className="w-48">
+                  <NumericInput
+                    value={cashInput}
+                    onChangeValue={setCashInput}
+                    title="輸入實收現金"
+                    subtitle={`應收金額 NT$${total.toLocaleString()}`}
+                    quickAmounts={[total, 100, 500, 1000]}
+                    prefix="NT$"
+                  />
+                </div>
               </div>
 
               <div className="flex flex-wrap gap-2">
@@ -202,13 +205,12 @@ export function CheckoutModal({
               </span>
             </div>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-              <input
-                type="tel"
+              <NumericInput
                 value={memberPhone}
-                onChange={(e) => onMemberPhoneChange(e.target.value)}
+                onChangeValue={onMemberPhoneChange}
                 placeholder="顧客手機號碼"
-                aria-label="結帳會員手機"
-                className="min-h-[44px] px-3.5 rounded-2xl bg-white border border-stone-200 text-sm tabular-nums focus:outline-none focus-visible:ring-2 focus-visible:ring-amberwarm-600"
+                title="會員手機號碼"
+                maxLength={10}
               />
               {!hasExistingMember && memberPhone.trim().length > 0 && (
                 <input
@@ -217,7 +219,7 @@ export function CheckoutModal({
                   onChange={(e) => onMemberNameInputChange(e.target.value)}
                   placeholder="新會員稱呼 (選填)"
                   aria-label="新會員稱呼"
-                  className="min-h-[44px] px-3.5 rounded-2xl bg-white border border-stone-200 text-sm focus:outline-none focus-visible:ring-2 focus-visible:ring-amberwarm-600"
+                  className="min-h-[46px] px-3.5 rounded-2xl bg-white border border-stone-200 text-sm focus:outline-none focus-visible:ring-2 focus-visible:ring-amberwarm-600"
                 />
               )}
             </div>

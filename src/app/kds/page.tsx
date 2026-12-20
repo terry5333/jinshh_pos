@@ -129,6 +129,23 @@ export default function KdsPage() {
     );
   }
 
+  if (db.settings.kdsEnabled === false) {
+    return (
+      <div className="min-h-dvh flex flex-col bg-cream-100">
+        <TopNav />
+        <main className="flex-1 flex flex-col items-center justify-center p-6 text-center space-y-3">
+          <ChefHat className="w-12 h-12 text-espresso-400" />
+          <h1 className="text-lg font-extrabold text-espresso-900">
+            此門市未開啟 KDS 廚房顯示看板
+          </h1>
+          <p className="text-xs text-espresso-500">
+            如需使用 KDS，請至「店家設定 → 接單與出餐」或「平台總後台 → 功能模組開關」啟用。
+          </p>
+        </main>
+      </div>
+    );
+  }
+
   return (
     <div className="min-h-dvh flex flex-col bg-cream-100">
       <TopNav />

@@ -4,6 +4,10 @@ import React, { useEffect, useState } from 'react';
 import { Printer, X, MessageSquare, Receipt, Utensils } from 'lucide-react';
 import { usePos } from '@/lib/store';
 import { LineFlexPreviewCard } from '@/components/line/LineFlexPreviewCard';
+import {
+  hasConnectedSerialPrinter,
+  printEscPosReceipt,
+} from '@/services/hardwareService';
 import type { LineMessagePreview, Order } from '@/types/pos';
 
 interface ReceiptModalProps {
@@ -34,8 +38,24 @@ export function ReceiptModal({
 
   if (!order) return null;
 
-  const triggerPrint = (targetTab: 'receipt' | 'kitchen') => {
+  const triggerPrint = async (targetTab: 'receipt' | 'kitchen') => {
     setTab(targetTab);
+    if (
+      targetTab === 'receipt' &&
+      db.settings.printerEnabled &&
+      hasConnectedSerialPrinter()
+    ) {
+      try {
+        await printEscPosReceipt(
+          db.settings.storeName,
+          order,
+          Boolean(db.settings.cashDrawerEnabled && order.paymentMethod === 'cash')
+        );
+        return;
+      } catch {
+        // Fallback to browser thermal preview print
+      }
+    }
     window.setTimeout(() => window.print(), 80);
   };
 

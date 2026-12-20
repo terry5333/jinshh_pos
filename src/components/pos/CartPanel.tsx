@@ -14,6 +14,7 @@ import {
   Clock,
 } from 'lucide-react';
 import { calculateOrderTotals, usePos } from '@/lib/store';
+import { NumericInput } from '@/components/common/VirtualNumericKeypad';
 import type {
   DiscountConfig,
   Member,
@@ -209,18 +210,16 @@ export function CartPanel({
       {items.length > 0 && (
         <div className="px-4 py-3 border-t border-stone-200/70 bg-cream-50/50 space-y-2.5">
           <div className="flex items-center gap-2">
-            <div className="relative flex-1">
-              <UserSearch className="w-4 h-4 text-espresso-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-              <input
-                type="tel"
+            <div className="flex-1 min-w-0">
+              <NumericInput
                 value={memberPhone}
-                onChange={(e) => {
-                  setMemberPhone(e.target.value);
+                onChangeValue={(val) => {
+                  setMemberPhone(val);
                   setPointsToRedeem(0);
                 }}
-                placeholder="會員手機查詢/集點 (0912345678)"
-                aria-label="會員手機號碼查詢"
-                className="w-full min-h-[40px] pl-9 pr-3 rounded-2xl bg-white border border-stone-200 text-xs text-espresso-900 placeholder:text-espresso-400 focus:outline-none focus-visible:ring-2 focus-visible:ring-amberwarm-600 tabular-nums"
+                placeholder="會員手機查詢/集點"
+                title="輸入會員手機號碼"
+                maxLength={10}
               />
             </div>
 

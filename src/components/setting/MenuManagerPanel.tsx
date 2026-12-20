@@ -3,6 +3,7 @@
 import React, { useMemo, useState } from 'react';
 import { Plus, Pencil, Trash2, Check, X, PackagePlus, SlidersHorizontal } from 'lucide-react';
 import { usePos } from '@/lib/store';
+import { NumericInput } from '@/components/common/VirtualNumericKeypad';
 import type { Employee, ModifierGroup, ModifierOption, Product } from '@/types/pos';
 
 interface MenuManagerPanelProps {
@@ -520,62 +521,48 @@ export function MenuManagerPanel({ manager, onNotify }: MenuManagerPanelProps) {
                 </select>
               </div>
               <div>
-                <label className="block text-xs font-bold text-espresso-700 mb-1">售價 (NT$)</label>
-                <input
-                  type="number"
-                  min={0}
-                  required
+                <NumericInput
+                  label="售價 (NT$)"
                   value={prodForm.price}
-                  onChange={(e) =>
-                    setProdForm((p) => ({ ...p, price: Number(e.target.value) || 0 }))
+                  onChangeValue={(v) =>
+                    setProdForm((p) => ({ ...p, price: Number(v) || 0 }))
                   }
-                  className="w-full min-h-[42px] px-3 rounded-2xl bg-cream-50 border border-stone-200 text-sm tabular-nums"
+                  prefix="NT$"
+                  maxLength={5}
                 />
               </div>
               <div className="grid grid-cols-2 gap-2">
-                <div>
-                  <label className="block text-xs font-bold text-espresso-700 mb-1">現有庫存</label>
-                  <input
-                    type="number"
-                    min={0}
-                    value={prodForm.stock}
-                    onChange={(e) =>
-                      setProdForm((p) => ({ ...p, stock: Number(e.target.value) || 0 }))
-                    }
-                    className="w-full min-h-[42px] px-3 rounded-2xl bg-cream-50 border border-stone-200 text-sm tabular-nums"
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs font-bold text-espresso-700 mb-1">安全庫存</label>
-                  <input
-                    type="number"
-                    min={0}
-                    value={prodForm.safetyStock}
-                    onChange={(e) =>
-                      setProdForm((p) => ({ ...p, safetyStock: Number(e.target.value) || 0 }))
-                    }
-                    className="w-full min-h-[42px] px-3 rounded-2xl bg-cream-50 border border-stone-200 text-sm tabular-nums"
-                  />
-                </div>
+                <NumericInput
+                  label="現有庫存"
+                  value={prodForm.stock}
+                  onChangeValue={(v) =>
+                    setProdForm((p) => ({ ...p, stock: Number(v) || 0 }))
+                  }
+                  maxLength={4}
+                />
+                <NumericInput
+                  label="安全庫存"
+                  value={prodForm.safetyStock}
+                  onChangeValue={(v) =>
+                    setProdForm((p) => ({ ...p, safetyStock: Number(v) || 0 }))
+                  }
+                  maxLength={4}
+                />
               </div>
             </div>
 
             <div>
-              <label className="block text-xs font-bold text-espresso-700 mb-1">
-                會員點數兌換門檻（點數，填 0 代表不開放兌換）
-              </label>
-              <input
-                type="number"
-                min={0}
+              <NumericInput
+                label="會員點數兌換門檻（點數，填 0 代表不開放兌換）"
                 value={prodForm.redeemPoints}
-                onChange={(e) =>
+                onChangeValue={(v) =>
                   setProdForm((p) => ({
                     ...p,
-                    redeemPoints: Math.max(0, Number(e.target.value) || 0),
+                    redeemPoints: Math.max(0, Number(v) || 0),
                   }))
                 }
                 placeholder="例如：30"
-                className="w-full min-h-[42px] px-3 rounded-2xl bg-cream-50 border border-stone-200 text-sm tabular-nums"
+                maxLength={5}
               />
             </div>
 
@@ -739,20 +726,22 @@ export function MenuManagerPanel({ manager, onNotify }: MenuManagerPanelProps) {
                       placeholder="選項名稱"
                       className="flex-1 min-h-[40px] px-3 rounded-xl bg-cream-50 border border-stone-200 text-xs"
                     />
-                    <input
-                      type="number"
-                      value={opt.priceDelta}
-                      onChange={(e) =>
-                        setModForm((m) => ({
-                          ...m,
-                          options: m.options.map((o, i) =>
-                            i === idx ? { ...o, priceDelta: Number(e.target.value) || 0 } : o
-                          ),
-                        }))
-                      }
-                      placeholder="加價"
-                      className="w-24 min-h-[40px] px-3 rounded-xl bg-cream-50 border border-stone-200 text-xs tabular-nums"
-                    />
+                    <div className="w-28">
+                      <NumericInput
+                        value={opt.priceDelta}
+                        onChangeValue={(v) =>
+                          setModForm((m) => ({
+                            ...m,
+                            options: m.options.map((o, i) =>
+                              i === idx ? { ...o, priceDelta: Number(v) || 0 } : o
+                            ),
+                          }))
+                        }
+                        placeholder="加價"
+                        prefix="+"
+                        maxLength={4}
+                      />
+                    </div>
                     {modForm.options.length > 1 && (
                       <button
                         type="button"

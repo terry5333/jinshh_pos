@@ -6,6 +6,11 @@ export interface Employee {
   title: string;
   role: EmployeeRole;
   patternHash: string;
+  pinHash?: string;
+  lineUserId?: string;
+  lineDisplayName?: string;
+  lineBindCode?: string;
+  isStoreManager?: boolean;
   active: boolean;
 }
 
@@ -123,7 +128,28 @@ export interface PointTransaction {
   balanceAfter: number;
   reason: string;
   orderNumber?: string;
+  storeName?: string;
+  amountSpent?: number;
+  kind?: 'earn' | 'redeem' | 'adjust';
+  expiresAt?: number;
   createdAt: number;
+}
+
+export interface GiftVoucher {
+  id: string;
+  title: string;
+  subtitle: string;
+  code: string;
+  status: 'available' | 'used' | 'expired';
+  expiresAt: number;
+}
+
+export interface BrandNewsItem {
+  id: string;
+  title: string;
+  summary: string;
+  tag: string;
+  publishedAt: number;
 }
 
 export interface Member {
@@ -131,6 +157,10 @@ export interface Member {
   phone: string;
   lineUserId?: string;
   name: string;
+  tier?: string;
+  barcodeCode?: string;
+  vouchers?: GiftVoucher[];
+  lineBoundAt?: number;
   points: number;
   totalSpent: number;
   createdAt: number;
@@ -141,6 +171,11 @@ export interface DiningTable {
   name: string;
   seats: number;
   active: boolean;
+  shape?: 'square' | 'circle';
+  x?: number;
+  y?: number;
+  width?: number;
+  height?: number;
 }
 
 export interface StoreSettings {
@@ -148,6 +183,7 @@ export interface StoreSettings {
   storePhone: string;
   storeAddress: string;
   receiptFooter: string;
+  coverImageUrl?: string;
   isOpen: boolean;
   businessHoursText: string;
   takeoutEnabled: boolean;
@@ -160,10 +196,17 @@ export interface StoreSettings {
     card: boolean;
     line_pay: boolean;
   };
+  kdsEnabled?: boolean;
   kdsWarnMinutes: number;
   kdsSoundEnabled: boolean;
+  printerEnabled?: boolean;
+  printerName?: string;
+  cashDrawerEnabled?: boolean;
+  cashDrawerPulseOnCash?: boolean;
   pointsEarnPerAmount: number;
   pointsRedeemValue: number;
+  minRedeemOrderTotal?: number;
+  pointsRulesText?: string;
   quickNotes: string[];
 }
 
@@ -183,6 +226,11 @@ export type AuditAction =
   | 'CREATE_EMPLOYEE'
   | 'LINE_DAILY_REPORT'
   | 'LINE_LOW_STOCK'
+  | 'SETUP_ONBOARDING'
+  | 'UPDATE_FLOORPLAN'
+  | 'LINE_RICHMENU_SYNC'
+  | 'BIND_LINE_STAFF'
+  | 'ADMIN_STORE_UPDATE'
   | 'RESET_DEMO';
 
 export interface AuditLog {
@@ -205,6 +253,18 @@ export interface LineMessagePreview {
   summary: string;
 }
 
+export interface StoreLineConfig {
+  channelId: string;
+  channelSecret: string;
+  channelAccessToken: string;
+  liffId: string;
+  oaBasicId?: string;
+  managerLineUserId?: string;
+  preBindRichMenuId?: string;
+  postBindRichMenuId?: string;
+  richMenuSyncedAt?: number;
+}
+
 export interface PosDatabaseState {
   employees: Employee[];
   categories: Category[];
@@ -219,4 +279,22 @@ export interface PosDatabaseState {
   auditLogs: AuditLog[];
   linePreviews: LineMessagePreview[];
   orderSequence: number;
+}
+
+export interface StoreTenant {
+  id: string;
+  storeCode: string;
+  storePasswordHash: string;
+  storePasswordHint?: string;
+  onboardingCompleted: boolean;
+  createdAt: number;
+  lineConfig: StoreLineConfig;
+  brandNews: BrandNewsItem[];
+  db: PosDatabaseState;
+}
+
+export interface PlatformDatabaseState {
+  stores: Record<string, StoreTenant>;
+  defaultStoreId: string;
+  updatedAt: number;
 }

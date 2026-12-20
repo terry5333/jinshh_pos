@@ -13,10 +13,22 @@ import {
   Clock,
   UserPlus,
   Sparkles,
+  Bell,
+  QrCode,
+  Ticket,
+  Newspaper,
+  Store,
+  ChevronDown,
+  UtensilsCrossed,
+  X,
+  Phone,
+  MapPin,
 } from 'lucide-react';
 import { usePos } from '@/lib/store';
 import { ModifierModal } from '@/components/pos/ModifierModal';
-import type { Order, OrderItem, Product } from '@/types/pos';
+import { NumericInput } from '@/components/common/VirtualNumericKeypad';
+import { QrCodeCard } from '@/components/common/QrCodeCard';
+import type { Order, OrderItem, OrderType, Product } from '@/types/pos';
 
 interface LiffWindow extends Window {
   liff?: {
@@ -25,12 +37,16 @@ interface LiffWindow extends Window {
     login: () => void;
     getProfile: () => Promise<{ userId: string; displayName: string }>;
     isInClient: () => boolean;
+    closeWindow: () => void;
   };
 }
 
 export default function LiffOrderingPage() {
   const {
     db,
+    activeStoreId,
+    activeStore,
+    setActiveStoreId,
     hydrated,
     submitLiffOrder,
     redeemProductWithPoints,
@@ -38,48 +54,69 @@ export default function LiffOrderingPage() {
   } = usePos();
 
   const [pageTab, setPageTab] = useState<'order' | 'member'>('order');
+  const [memberSubTab, setMemberSubTab] = useState<'points' | 'vouchers' | 'news' | 'info'>(
+    'points'
+  );
+  const [orderType, setOrderType] = useState<OrderType>('takeout');
+  const [tableNo, setTableNo] = useState<string>('外帶自取');
   const [activeCat, setActiveCat] = useState('all');
+
   const [lineUserId, setLineUserId] = useState<string>('');
   const [displayName, setDisplayName] = useState<string>('');
   const [liffStatus, setLiffStatus] = useState<'loading' | 'ready' | 'logged_in' | 'browser_demo'>(
-    process.env.NEXT_PUBLIC_LIFF_ID ? 'loading' : 'browser_demo'
+    'loading'
   );
 
-  // Registration form for new LINE users
+  // Registration form
   const [regName, setRegName] = useState('');
   const [regPhone, setRegPhone] = useState('');
   const [regError, setRegError] = useState<string | null>(null);
+  const [regSubmitting, setRegSubmitting] = useState(false);
+  const [justBoundDone, setJustBoundDone] = useState(false);
 
-  // Takeout ordering state
+  // Ordering & Member Modals
   const [cart, setCart] = useState<OrderItem[]>([]);
   const [modProduct, setModProduct] = useState<Product | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [submittedOrder, setSubmittedOrder] = useState<Order | null>(null);
   const [redeemOrder, setRedeemOrder] = useState<Order | null>(null);
   const [redeemError, setRedeemError] = useState<string | null>(null);
+  const [showBarcodeModal, setShowBarcodeModal] = useState(false);
+  const [showAllHistory, setShowAllHistory] = useState(false);
 
-  // Detect Rich Menu target (?tab=order or ?tab=member) & optional ?lineUserId= for testing
+  const effectiveLiffId =
+    activeStore?.lineConfig.liffId?.trim() || process.env.NEXT_PUBLIC_LIFF_ID?.trim() || '';
+
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
+    const qStore = params.get('storeId');
+    if (qStore) setActiveStoreId(qStore);
+
     const qTab = params.get('tab');
+    const qTable = params.get('table');
     const qUid = params.get('lineUserId');
     if (qTab === 'member') {
       setPageTab('member');
-    } else if (qTab === 'order' || params.get('type') === 'takeout') {
+    } else if (qTab === 'order' || params.get('type') === 'takeout' || qTable) {
       setPageTab('order');
+    }
+    if (qTable) {
+      setOrderType('dine-in');
+      setTableNo(qTable);
     }
     if (qUid) {
       setLineUserId(qUid);
       setLiffStatus('logged_in');
+    } else if (!effectiveLiffId) {
+      setLiffStatus('browser_demo');
     }
-  }, []);
+  }, [effectiveLiffId, setActiveStoreId]);
 
   const initLiffSdk = async () => {
-    const liffId = process.env.NEXT_PUBLIC_LIFF_ID;
     const liff = (window as LiffWindow).liff;
-    if (!liffId || !liff) return;
+    if (!effectiveLiffId || !liff) return;
     try {
-      await liff.init({ liffId });
+      await liff.init({ liffId: effectiveLiffId });
       if (liff.isLoggedIn()) {
         const profile = await liff.getProfile();
         setLineUserId(profile.userId);
@@ -87,7 +124,6 @@ export default function LiffOrderingPage() {
         setRegName((prev) => prev || profile.displayName || '');
         setLiffStatus('logged_in');
       } else if (liff.isInClient()) {
-        // Inside LINE app: trigger login so userId is captured automatically
         liff.login();
       } else {
         setLiffStatus('ready');
@@ -98,12 +134,12 @@ export default function LiffOrderingPage() {
   };
 
   useEffect(() => {
-    if (process.env.NEXT_PUBLIC_LIFF_ID && (window as LiffWindow).liff) {
+    if (effectiveLiffId && (window as LiffWindow).liff) {
       void initLiffSdk();
     }
-  }, []);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [effectiveLiffId]);
 
-  // Match registered member by LINE userId (or demo fallback phone/localStorage)
   const registeredMember = useMemo(() => {
     if (!lineUserId) return undefined;
     return db.members.find((m) => m.lineUserId === lineUserId);
@@ -114,19 +150,14 @@ export default function LiffOrderingPage() {
     return db.pointTransactions.filter((t) => t.memberId === registeredMember.id);
   }, [db.pointTransactions, registeredMember]);
 
-  const memberOrderHistory = useMemo(() => {
-    if (!registeredMember) return [];
-    return db.orders.filter(
-      (o) =>
-        o.status !== 'voided' &&
-        (o.memberId === registeredMember.id || o.memberPhone === registeredMember.phone)
-    );
-  }, [db.orders, registeredMember]);
-
   const redeemableProducts = useMemo(
     () =>
       db.products.filter(
-        (p) => p.available && p.stock > 0 && typeof p.redeemPoints === 'number' && p.redeemPoints > 0
+        (p) =>
+          p.available &&
+          p.stock > 0 &&
+          typeof p.redeemPoints === 'number' &&
+          p.redeemPoints > 0
       ),
     [db.products]
   );
@@ -147,30 +178,64 @@ export default function LiffOrderingPage() {
   const totalAmount = cart.reduce((s, i) => s + i.lineTotal, 0);
   const totalQty = cart.reduce((s, i) => s + i.quantity, 0);
 
-  const handleRegisterMember = (e: React.FormEvent) => {
+  const handleRegisterMember = async (e: React.FormEvent) => {
     e.preventDefault();
     const cleanedPhone = regPhone.trim();
     if (!cleanedPhone || cleanedPhone.length < 8) {
       setRegError('請輸入正確的手機號碼（至少 8 碼）');
       return;
     }
+    setRegSubmitting(true);
+    setRegError(null);
     const effectiveUid = lineUserId || `U_WEB_${cleanedPhone}`;
-    if (!lineUserId) setLineUserId(effectiveUid);
+    const finalName = regName.trim() || displayName || `會員 ${cleanedPhone.slice(-4)}`;
+
     upsertMember({
       phone: cleanedPhone,
-      name: regName.trim() || displayName || `會員 ${cleanedPhone.slice(-4)}`,
+      name: finalName,
       lineUserId: effectiveUid,
     });
-    setRegError(null);
+
+    try {
+      await fetch('/api/line/bind-member', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          storeId: activeStoreId,
+          storeName: db.settings.storeName,
+          lineUserId: effectiveUid,
+          name: finalName,
+          phone: cleanedPhone,
+          lineConfig: activeStore?.lineConfig,
+        }),
+      });
+    } catch {
+      // ignore offline preview error
+    }
+
+    if (!lineUserId) setLineUserId(effectiveUid);
+    setRegSubmitting(false);
+    setJustBoundDone(true);
+
+    const liff = (window as LiffWindow).liff;
+    if (liff?.isInClient?.()) {
+      window.setTimeout(() => {
+        try {
+          liff.closeWindow();
+        } catch {
+          // ignore if outside LIFF webview
+        }
+      }, 1500);
+    }
   };
 
-  const handleSubmitTakeout = async () => {
+  const handleSubmitOrder = async () => {
     if (cart.length === 0 || submitting || !registeredMember) return;
     setSubmitting(true);
     try {
       const created = await submitLiffOrder({
-        type: 'takeout',
-        tableNo: '外帶自取',
+        type: orderType,
+        tableNo: orderType === 'dine-in' ? tableNo : '外帶自取',
         items: cart,
         memberName: registeredMember.name,
         memberPhone: registeredMember.phone,
@@ -207,7 +272,7 @@ export default function LiffOrderingPage() {
 
   return (
     <div className="min-h-dvh bg-cream-100 pb-28">
-      {process.env.NEXT_PUBLIC_LIFF_ID && (
+      {effectiveLiffId && (
         <Script
           src="https://static.line-scdn.net/liff/edge/2/sdk.js"
           strategy="afterInteractive"
@@ -215,80 +280,25 @@ export default function LiffOrderingPage() {
         />
       )}
 
-      {/* Header */}
-      <header className="sticky top-0 z-30 glass-panel border-b border-stone-200/70 px-4 py-3">
-        <div className="max-w-lg mx-auto flex items-center justify-between gap-3">
-          <div className="flex items-center gap-2.5">
-            <span className="w-9 h-9 rounded-2xl bg-[#06C755] text-white flex items-center justify-center">
-              <Smartphone className="w-5 h-5" />
-            </span>
-            <div>
-              <div className="text-sm font-bold text-espresso-900">{db.settings.storeName}</div>
-              <div className="text-[11px] text-espresso-500">
-                {registeredMember
-                  ? `${registeredMember.name} · ${registeredMember.points} 點`
-                  : 'LINE 會員外帶與點數中心'}
-              </div>
-            </div>
-          </div>
-
-          {liffStatus === 'ready' && !lineUserId && (
-            <button
-              type="button"
-              onClick={() => (window as LiffWindow).liff?.login()}
-              className="px-3.5 min-h-[36px] rounded-xl bg-[#06C755] text-white text-xs font-bold cursor-pointer"
-            >
-              LINE 授權登入
-            </button>
-          )}
-        </div>
-
-        {/* Rich Menu Sub-tabs (visible once member is registered) */}
-        {registeredMember && (
-          <div className="max-w-lg mx-auto mt-2.5 grid grid-cols-2 gap-1.5 bg-cream-200/70 p-1 rounded-2xl">
-            <button
-              type="button"
-              onClick={() => setPageTab('order')}
-              className={`min-h-[40px] rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer ${
-                pageTab === 'order' ? 'bg-white text-espresso-900 shadow-xs' : 'text-espresso-600'
-              }`}
-            >
-              <ShoppingBag className="w-4 h-4" />
-              <span>外帶點餐</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => setPageTab('member')}
-              className={`min-h-[40px] rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer ${
-                pageTab === 'member' ? 'bg-white text-espresso-900 shadow-xs' : 'text-espresso-600'
-              }`}
-            >
-              <Gift className="w-4 h-4 text-amberwarm-600" />
-              <span>會員中心 ({registeredMember.points}點)</span>
-            </button>
-          </div>
-        )}
-      </header>
-
-      <main className="max-w-lg mx-auto p-4 space-y-4">
-        {/* STEP 1: MEMBER REGISTRATION GATE (Auto-captures LINE userId) */}
-        {!registeredMember ? (
-          <section className="rounded-4xl bg-white border border-stone-200/80 p-6 shadow-glass space-y-5 mt-2">
+      {/* REGISTRATION GATE (Page 8 Flow) */}
+      {!registeredMember ? (
+        <main className="max-w-md mx-auto p-4 sm:p-6 pt-8 space-y-5">
+          <div className="rounded-4xl bg-white border border-stone-200/80 p-6 shadow-glass space-y-5">
             <div className="flex flex-col items-center text-center">
               <div className="w-14 h-14 rounded-3xl bg-[#06C755]/15 text-[#059643] flex items-center justify-center mb-3">
                 <UserPlus className="w-7 h-7" />
               </div>
-              <h1 className="text-xl font-bold text-espresso-900">
-                歡迎加入 {db.settings.storeName} 會員
+              <h1 className="text-xl font-extrabold text-espresso-900">
+                加入 {db.settings.storeName} LINE 會員
               </h1>
-              <p className="text-xs text-espresso-500 mt-1 leading-relaxed">
-                完成一次會員註冊後，即可立即使用「外帶點餐」與「會員點數兌換商品」服務
+              <p className="text-xs text-espresso-500 mt-1.5 leading-relaxed">
+                綁定成功後將立即發送 LINE 歡迎通知，並解鎖下方圖文選單「外帶點餐」與「會員中心」！
               </p>
             </div>
 
             {lineUserId ? (
               <div className="rounded-2xl bg-emerald-50 border border-emerald-200 px-3.5 py-2.5 text-xs text-emerald-800">
-                <div className="font-bold">已自動帶入您的 LINE User ID</div>
+                <div className="font-bold">已自動帶入 LINE User ID</div>
                 <div className="font-mono text-[11px] truncate mt-0.5">{lineUserId}</div>
               </div>
             ) : (
@@ -298,123 +308,220 @@ export default function LiffOrderingPage() {
                   onClick={() => (window as LiffWindow).liff?.login()}
                   className="w-full min-h-[44px] rounded-2xl bg-[#06C755] text-white text-sm font-bold cursor-pointer"
                 >
-                  使用 LINE 帳號自動帶入資料
+                  授權 LINE 帳號自動帶入 ID
                 </button>
               )
             )}
 
-            <form onSubmit={handleRegisterMember} className="space-y-3">
+            <form onSubmit={handleRegisterMember} className="space-y-3.5">
               <div>
-                <label className="block text-xs font-bold text-espresso-700 mb-1">
-                  會員稱呼 / LINE 暱稱
+                <label className="block text-xs font-semibold text-espresso-700 mb-1.5">
+                  您的稱呼 / 姓名
                 </label>
                 <input
                   type="text"
                   required
                   value={regName}
                   onChange={(e) => setRegName(e.target.value)}
-                  placeholder="請輸入您的稱呼"
+                  placeholder="例如：王小明"
                   className="w-full min-h-[46px] px-4 rounded-2xl bg-cream-50 border border-stone-200 text-sm"
                 />
               </div>
 
-              <div>
-                <label className="block text-xs font-bold text-espresso-700 mb-1">
-                  手機號碼（集點與取餐核對用）
-                </label>
-                <input
-                  type="tel"
-                  required
-                  value={regPhone}
-                  onChange={(e) => setRegPhone(e.target.value)}
-                  placeholder="例如：0912345678"
-                  className="w-full min-h-[46px] px-4 rounded-2xl bg-cream-50 border border-stone-200 text-sm tabular-nums"
-                />
-              </div>
+              <NumericInput
+                label="手機號碼（集點與會員條碼用，點擊內建數字鍵盤輸入）"
+                value={regPhone}
+                onChangeValue={setRegPhone}
+                placeholder="例如：0912345678"
+                maxLength={10}
+              />
 
               {regError && (
-                <div className="text-xs font-semibold text-red-600">{regError}</div>
+                <div className="text-xs font-bold text-red-600 bg-red-50 px-3 py-2 rounded-xl">
+                  {regError}
+                </div>
               )}
 
               <button
                 type="submit"
-                className="w-full min-h-[50px] rounded-2xl bg-espresso-900 text-white text-sm font-bold hover:bg-espresso-700 cursor-pointer shadow-sm"
+                disabled={regSubmitting}
+                className="w-full min-h-[50px] rounded-2xl bg-espresso-900 hover:bg-espresso-700 disabled:opacity-50 text-white text-sm font-extrabold flex items-center justify-center gap-2 cursor-pointer"
               >
-                完成會員註冊，開始{pageTab === 'member' ? '查看會員中心' : '外帶點餐'}
+                <CheckCircle2 className="w-4 h-4" />
+                <span>{regSubmitting ? '綁定中...' : '確認綁定 LINE 會員'}</span>
               </button>
             </form>
 
-            {/* Quick Test Profile Helper in Browser Outside LINE */}
-            {!lineUserId && (
-              <div className="pt-3 border-t border-stone-200/70 space-y-2">
-                <div className="text-[11px] text-espresso-400 text-center">
-                  若於電腦瀏覽器測試，可點選測試已註冊會員：
+            {/* Quick browser preview button using seeded member */}
+            <div className="pt-3 border-t border-stone-100 text-center">
+              <button
+                type="button"
+                onClick={() => {
+                  const seedUid = db.members[0]?.lineUserId || 'U_MOCK_8821A0912';
+                  setLineUserId(seedUid);
+                }}
+                className="text-xs font-semibold text-amberwarm-700 hover:underline cursor-pointer"
+              >
+                體驗測試：以示範會員（{db.members[0]?.name || '王雅婷'}）進入預覽 →
+              </button>
+            </div>
+          </div>
+        </main>
+      ) : justBoundDone ? (
+        /* Post-bind confirmation screen (also auto-closes in LINE LIFF) */
+        <main className="max-w-md mx-auto p-4 pt-14">
+          <div className="rounded-4xl bg-white p-7 text-center shadow-glass border border-stone-200 space-y-4">
+            <div className="w-16 h-16 rounded-full bg-[#06C755]/15 text-[#06C755] flex items-center justify-center mx-auto">
+              <CheckCircle2 className="w-9 h-9" />
+            </div>
+            <h1 className="text-xl font-extrabold text-espresso-900">
+              LINE 會員綁定成功！
+            </h1>
+            <p className="text-xs text-espresso-500 leading-relaxed">
+              已為您切換為「外帶點餐 ｜ 會員中心」雙鈕圖文選單並發送綁定完成通知。
+            </p>
+            <div className="grid grid-cols-2 gap-2.5 pt-2">
+              <button
+                type="button"
+                onClick={() => {
+                  setJustBoundDone(false);
+                  setPageTab('order');
+                }}
+                className="min-h-[46px] rounded-2xl bg-amberwarm-600 text-white text-sm font-bold cursor-pointer"
+              >
+                立即外帶點餐
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setJustBoundDone(false);
+                  setPageTab('member');
+                }}
+                className="min-h-[46px] rounded-2xl bg-espresso-900 text-white text-sm font-bold cursor-pointer"
+              >
+                進入會員中心
+              </button>
+            </div>
+          </div>
+        </main>
+      ) : pageTab === 'order' ? (
+        /* =====================================================================
+           TAB 1: iCHEF-STYLE DINE-IN & TAKEOUT ORDERING UI (PDF Page 3)
+           ===================================================================== */
+        <div className="max-w-lg mx-auto">
+          {/* Brand Cover Hero Card */}
+          <div className="bg-espresso-900 text-white px-4 pt-4 pb-5 rounded-b-4xl shadow-soft space-y-3">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2.5">
+                <div className="w-10 h-10 rounded-2xl bg-amberwarm-600 text-white flex items-center justify-center font-extrabold text-sm">
+                  {db.settings.storeName.slice(0, 2)}
                 </div>
-                <div className="flex flex-wrap gap-2 justify-center">
-                  {db.members.slice(0, 2).map((m) => (
-                    <button
-                      key={m.id}
-                      type="button"
-                      onClick={() => {
-                        if (m.lineUserId) setLineUserId(m.lineUserId);
-                      }}
-                      className="px-3 py-1.5 rounded-xl bg-cream-100 text-xs font-bold text-espresso-700 hover:bg-cream-200 cursor-pointer"
-                    >
-                      測試登入：{m.name} ({m.points}點)
-                    </button>
-                  ))}
+                <div>
+                  <h1 className="text-base font-extrabold leading-tight">
+                    {db.settings.storeName}
+                  </h1>
+                  <div className="flex items-center gap-2 text-[11px] text-cream-200 mt-0.5">
+                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-200 font-bold">
+                      {db.settings.isOpen ? '營業中' : '休息中'}
+                    </span>
+                    <span className="tabular-nums">
+                      預估約 {db.settings.takeoutPrepMinutes} 分鐘
+                    </span>
+                  </div>
                 </div>
               </div>
-            )}
-          </section>
-        ) : pageTab === 'order' ? (
-          /* STEP 2A: TAKEOUT ORDERING */
-          <>
-            {submittedOrder && (
-              <div className="rounded-3xl bg-emerald-50 border border-emerald-200 p-5 space-y-2 shadow-soft">
-                <div className="flex items-center gap-2 text-emerald-800 font-bold text-base">
-                  <CheckCircle2 className="w-5 h-5" />
-                  <span>外帶點餐成功！取餐單號 #{submittedOrder.orderNumber}</span>
-                </div>
-                <p className="text-xs text-emerald-700 leading-relaxed">
-                  已送至門市 POS 並準備出廚房單（預估約 {db.settings.takeoutPrepMinutes} 分鐘）
-                  {submittedOrder.pointsEarned > 0 &&
-                    `，本次獲得 ${submittedOrder.pointsEarned} 點`}
-                  。
-                </p>
-              </div>
-            )}
 
-            <div className="rounded-3xl bg-white border border-stone-200/80 p-4 shadow-soft flex items-center justify-between">
-              <div>
-                <div className="text-xs text-espresso-500">外帶取餐會員</div>
-                <div className="text-sm font-bold text-espresso-900">
-                  {registeredMember.name}（{registeredMember.phone}）
-                </div>
-              </div>
-              <span className="px-3 py-1 rounded-full bg-amberwarm-100 text-amberwarm-700 text-xs font-extrabold tabular-nums">
-                可用 {registeredMember.points} 點
-              </span>
+              <button
+                type="button"
+                onClick={() => setPageTab('member')}
+                className="px-3 py-1.5 rounded-full bg-white/15 hover:bg-white/25 text-xs font-bold flex items-center gap-1 cursor-pointer"
+              >
+                <Gift className="w-3.5 h-3.5 text-amberwarm-100" />
+                <span className="tabular-nums">{registeredMember.points} 點</span>
+              </button>
             </div>
 
-            {/* Categories */}
-            <div className="flex gap-2 overflow-x-auto pb-1">
+            {/* Mode Switcher: Dine-in / Takeout */}
+            <div className="flex items-center gap-2 bg-white/10 p-1 rounded-2xl">
+              <button
+                type="button"
+                onClick={() => {
+                  setOrderType('takeout');
+                  setTableNo('外帶自取');
+                }}
+                className={`flex-1 min-h-[38px] rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer ${
+                  orderType === 'takeout'
+                    ? 'bg-amberwarm-600 text-white shadow-xs'
+                    : 'text-cream-200'
+                }`}
+              >
+                <ShoppingBag className="w-3.5 h-3.5" />
+                外帶自取
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setOrderType('dine-in');
+                  if (tableNo === '外帶自取') {
+                    setTableNo(db.tables[0]?.name || '1桌');
+                  }
+                }}
+                className={`flex-1 min-h-[38px] rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer ${
+                  orderType === 'dine-in'
+                    ? 'bg-white text-espresso-900 shadow-xs'
+                    : 'text-cream-200'
+                }`}
+              >
+                <UtensilsCrossed className="w-3.5 h-3.5" />
+                內用點餐 {orderType === 'dine-in' ? `(${tableNo})` : ''}
+              </button>
+            </div>
+
+            {orderType === 'dine-in' && (
+              <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5">
+                {db.tables
+                  .filter((t) => t.active)
+                  .map((t) => (
+                    <button
+                      key={t.id}
+                      type="button"
+                      onClick={() => setTableNo(t.name)}
+                      className={`px-3 py-1.5 rounded-xl text-xs font-bold whitespace-nowrap cursor-pointer ${
+                        tableNo === t.name
+                          ? 'bg-amberwarm-600 text-white'
+                          : 'bg-white/15 text-cream-100'
+                      }`}
+                    >
+                      {t.name}
+                    </button>
+                  ))}
+              </div>
+            )}
+          </div>
+
+          <div className="p-4 space-y-4">
+            {/* Category Tabs */}
+            <div className="flex items-center gap-2 overflow-x-auto pb-1">
               <button
                 type="button"
                 onClick={() => setActiveCat('all')}
-                className={`min-h-[40px] px-4 rounded-2xl text-xs font-bold whitespace-nowrap cursor-pointer ${
-                  activeCat === 'all' ? 'bg-espresso-900 text-white' : 'bg-white text-espresso-700'
+                className={`min-h-[38px] px-4 rounded-full text-xs font-bold whitespace-nowrap cursor-pointer ${
+                  activeCat === 'all'
+                    ? 'bg-espresso-900 text-white'
+                    : 'bg-white border border-stone-200 text-espresso-700'
                 }`}
               >
-                全部
+                全部餐點
               </button>
               {categories.map((cat) => (
                 <button
                   key={cat.id}
                   type="button"
                   onClick={() => setActiveCat(cat.id)}
-                  className={`min-h-[40px] px-4 rounded-2xl text-xs font-bold whitespace-nowrap cursor-pointer ${
-                    activeCat === cat.id ? 'bg-espresso-900 text-white' : 'bg-white text-espresso-700'
+                  className={`min-h-[38px] px-4 rounded-full text-xs font-bold whitespace-nowrap cursor-pointer ${
+                    activeCat === cat.id
+                      ? 'bg-espresso-900 text-white'
+                      : 'bg-white border border-stone-200 text-espresso-700'
                   }`}
                 >
                   {cat.name}
@@ -424,289 +531,473 @@ export default function LiffOrderingPage() {
 
             {/* Menu List */}
             <div className="space-y-2.5">
-              {products.map((product) => {
-                const soldOut = product.stock <= 0;
+              {products.map((p) => {
+                const soldOut = p.stock <= 0;
                 return (
                   <button
-                    key={product.id}
+                    key={p.id}
                     type="button"
                     disabled={soldOut}
-                    onClick={() => setModProduct(product)}
-                    className={`w-full text-left rounded-3xl p-4 bg-white border border-stone-200/80 flex items-center justify-between gap-3 transition-all ${
+                    onClick={() => setModProduct(p)}
+                    className={`w-full text-left rounded-3xl p-4 border bg-white flex items-center justify-between gap-3 transition-all ${
                       soldOut
-                        ? 'opacity-50 cursor-not-allowed'
-                        : 'hover:border-amberwarm-500 cursor-pointer shadow-xs'
+                        ? 'opacity-50 border-stone-200 cursor-not-allowed'
+                        : 'border-stone-200/80 shadow-soft hover:border-amberwarm-500 cursor-pointer'
                     }`}
                   >
-                    <div className="min-w-0">
+                    <div className="min-w-0 space-y-1">
                       <div className="flex items-center gap-2">
-                        <span className="text-sm font-bold text-espresso-900">{product.name}</span>
-                        {product.redeemPoints && product.redeemPoints > 0 && (
-                          <span className="px-2 py-0.5 rounded-full bg-amberwarm-100 text-amberwarm-700 text-[10px] font-bold tabular-nums">
-                            可 {product.redeemPoints} 點兌換
+                        <span className="text-base font-bold text-espresso-900">{p.name}</span>
+                        {soldOut && (
+                          <span className="px-2 py-0.5 rounded-full bg-stone-200 text-[10px] font-bold">
+                            已售完
                           </span>
                         )}
                       </div>
-                      {product.description && (
-                        <div className="text-xs text-espresso-500 mt-0.5 truncate">
-                          {product.description}
-                        </div>
+                      {p.description && (
+                        <p className="text-xs text-espresso-500 line-clamp-2">{p.description}</p>
                       )}
-                      <div className="text-sm font-extrabold text-amberwarm-700 mt-1.5 tabular-nums">
-                        NT${product.price}
+                      <div className="text-sm font-extrabold text-amberwarm-700 tabular-nums pt-0.5">
+                        NT${p.price}
                       </div>
                     </div>
-                    <span className="w-10 h-10 rounded-2xl bg-cream-100 text-espresso-900 flex items-center justify-center shrink-0">
-                      {soldOut ? (
-                        <span className="text-[10px] font-bold">售完</span>
-                      ) : (
+                    {!soldOut && (
+                      <span className="w-10 h-10 rounded-2xl bg-espresso-900 text-white flex items-center justify-center shrink-0">
                         <Plus className="w-4 h-4" />
-                      )}
-                    </span>
+                      </span>
+                    )}
                   </button>
                 );
               })}
             </div>
 
             {cart.length > 0 && (
-              <section className="rounded-3xl bg-white border border-stone-200 p-4 space-y-2.5">
-                <h2 className="text-sm font-bold text-espresso-900">已選外帶餐點</h2>
+              <div className="rounded-3xl bg-white border border-stone-200 p-4 space-y-2.5 shadow-soft">
+                <div className="text-xs font-bold text-espresso-700">目前購物車明細</div>
                 {cart.map((item) => (
-                  <div key={item.id} className="flex items-center justify-between gap-2 text-xs">
-                    <div className="min-w-0">
+                  <div
+                    key={item.id}
+                    className="flex items-center justify-between gap-2 text-xs py-1.5 border-b border-stone-100 last:border-b-0"
+                  >
+                    <div>
                       <div className="font-bold text-espresso-900">{item.productName}</div>
-                      <div className="text-espresso-500">
-                        {item.selectedModifiers.map((m) => m.optionName).join(' / ')}
-                      </div>
+                      {item.selectedModifiers.length > 0 && (
+                        <div className="text-espresso-400">
+                          {item.selectedModifiers.map((m) => m.optionName).join(' / ')}
+                        </div>
+                      )}
                     </div>
-                    <div className="flex items-center gap-2 shrink-0">
+                    <div className="flex items-center gap-2">
                       <button
                         type="button"
                         onClick={() =>
                           setCart((prev) =>
                             prev
-                              .map((c) =>
-                                c.id === item.id
-                                  ? c.quantity > 1
+                              .map((x) =>
+                                x.id === item.id
+                                  ? x.quantity > 1
                                     ? {
-                                        ...c,
-                                        quantity: c.quantity - 1,
-                                        lineTotal: c.unitPrice * (c.quantity - 1),
+                                        ...x,
+                                        quantity: x.quantity - 1,
+                                        lineTotal: x.unitPrice * (x.quantity - 1),
                                       }
                                     : null
-                                  : c
+                                  : x
                               )
                               .filter((x): x is OrderItem => x !== null)
                           )
                         }
-                        className="w-8 h-8 rounded-xl bg-cream-100 flex items-center justify-center cursor-pointer"
+                        className="w-7 h-7 rounded-lg bg-cream-100 flex items-center justify-center cursor-pointer"
                       >
-                        <Minus className="w-3.5 h-3.5" />
+                        <Minus className="w-3 h-3" />
                       </button>
                       <span className="font-bold tabular-nums">{item.quantity}</span>
-                      <span className="font-bold tabular-nums w-14 text-right">
-                        NT${item.lineTotal}
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setCart((prev) =>
+                            prev.map((x) =>
+                              x.id === item.id
+                                ? {
+                                    ...x,
+                                    quantity: x.quantity + 1,
+                                    lineTotal: x.unitPrice * (x.quantity + 1),
+                                  }
+                                : x
+                            )
+                          )
+                        }
+                        className="w-7 h-7 rounded-lg bg-cream-100 flex items-center justify-center cursor-pointer"
+                      >
+                        <Plus className="w-3 h-3" />
+                      </button>
+                      <span className="font-bold text-espresso-900 tabular-nums w-12 text-right">
+                        ${item.lineTotal}
                       </span>
                     </div>
                   </div>
                 ))}
-              </section>
-            )}
-          </>
-        ) : (
-          /* STEP 2B: MEMBER CENTER + POINT PRODUCT REDEMPTION */
-          <div className="space-y-4">
-            {/* Digital Card */}
-            <section className="rounded-4xl bg-gradient-to-br from-espresso-900 to-espresso-700 text-cream-50 p-6 shadow-glass space-y-4">
-              <div className="flex items-center justify-between">
-                <div>
-                  <div className="text-xs text-cream-300 font-semibold">
-                    {db.settings.storeName} · LINE 會員卡
-                  </div>
-                  <h2 className="text-xl font-bold mt-1">{registeredMember.name}</h2>
-                  <div className="text-xs text-cream-300 tabular-nums">{registeredMember.phone}</div>
-                </div>
-                <div className="w-12 h-12 rounded-2xl bg-white/10 flex items-center justify-center">
-                  <Award className="w-6 h-6 text-amberwarm-100" />
-                </div>
-              </div>
-
-              <div className="grid grid-cols-2 gap-3 pt-1">
-                <div className="rounded-2xl bg-white/10 p-3.5">
-                  <div className="text-[11px] text-cream-300">目前可用點數</div>
-                  <div className="text-2xl font-extrabold text-amberwarm-100 mt-1 tabular-nums">
-                    {registeredMember.points} <span className="text-xs font-medium">點</span>
-                  </div>
-                </div>
-                <div className="rounded-2xl bg-white/10 p-3.5">
-                  <div className="text-[11px] text-cream-300">累積消費總額</div>
-                  <div className="text-2xl font-extrabold text-white mt-1 tabular-nums">
-                    NT${registeredMember.totalSpent.toLocaleString()}
-                  </div>
-                </div>
-              </div>
-
-              <div className="text-[11px] text-cream-200">
-                每消費 NT${db.settings.pointsEarnPerAmount} 累積 1 點 · 點數可直接兌換下方門市商品
-              </div>
-            </section>
-
-            {/* Redeem Success Banner */}
-            {redeemOrder && (
-              <div className="rounded-3xl bg-emerald-50 border border-emerald-200 p-4 space-y-1.5">
-                <div className="flex items-center gap-2 text-emerald-800 font-bold text-sm">
-                  <CheckCircle2 className="w-5 h-5" />
-                  <span>商品兌換成功！取餐單號 #{redeemOrder.orderNumber}</span>
-                </div>
-                <p className="text-xs text-emerald-700">
-                  已送出「{redeemOrder.items[0]?.productName}」至門市櫃台準備出餐，請憑單號取餐！
-                </p>
               </div>
             )}
 
-            {redeemError && (
-              <div className="rounded-2xl bg-red-50 border border-red-200 px-4 py-2.5 text-xs font-semibold text-red-700">
-                {redeemError}
+            {submittedOrder && (
+              <div className="rounded-3xl bg-emerald-50 border border-emerald-200 p-4 text-xs text-emerald-900 space-y-1">
+                <div className="font-extrabold flex items-center gap-1.5 text-sm">
+                  <CheckCircle2 className="w-4 h-4 text-emerald-600" />
+                  已送出訂單 #{submittedOrder.orderNumber}（{submittedOrder.tableNo}）
+                </div>
+                <p>廚房與門市 POS 已同步接單！預計於取餐後累積點數。</p>
               </div>
             )}
-
-            {/* Point Product Redemption Storefront */}
-            <section className="rounded-3xl bg-white border border-stone-200/80 p-5 shadow-soft space-y-3">
-              <div className="flex items-center justify-between">
-                <h3 className="text-sm font-bold text-espresso-900 flex items-center gap-1.5">
-                  <Sparkles className="w-4 h-4 text-amberwarm-600" />
-                  會員點數兌換商品
-                </h3>
-                <span className="text-xs font-bold text-amberwarm-700 tabular-nums">
-                  我的點數：{registeredMember.points} 點
-                </span>
-              </div>
-
-              {redeemableProducts.length === 0 ? (
-                <p className="text-xs text-espresso-400">目前尚無設定可兌換商品</p>
-              ) : (
-                <div className="space-y-2.5">
-                  {redeemableProducts.map((prod) => {
-                    const cost = prod.redeemPoints || 0;
-                    const enough = registeredMember.points >= cost;
-                    return (
-                      <div
-                        key={prod.id}
-                        className="rounded-2xl bg-cream-50 border border-stone-200/70 p-3.5 flex items-center justify-between gap-3"
-                      >
-                        <div>
-                          <div className="text-sm font-bold text-espresso-900">{prod.name}</div>
-                          <div className="text-xs text-espresso-500 tabular-nums">
-                            原價 NT${prod.price} · 兌換需{' '}
-                            <span className="font-bold text-amberwarm-700">{cost} 點</span>
-                          </div>
-                        </div>
-                        <button
-                          type="button"
-                          disabled={!enough}
-                          onClick={() => handleRedeemProduct(prod)}
-                          className={`min-h-[40px] px-4 rounded-xl text-xs font-bold transition-all shrink-0 ${
-                            enough
-                              ? 'bg-espresso-900 text-white hover:bg-espresso-700 cursor-pointer'
-                              : 'bg-stone-200 text-stone-500 cursor-not-allowed'
-                          }`}
-                        >
-                          {enough ? '立即兌換' : `尚缺 ${cost - registeredMember.points} 點`}
-                        </button>
-                      </div>
-                    );
-                  })}
-                </div>
-              )}
-            </section>
-
-            {/* Point Transaction History */}
-            <section className="rounded-3xl bg-white border border-stone-200/80 p-5 shadow-soft space-y-3">
-              <h3 className="text-sm font-bold text-espresso-900 flex items-center gap-1.5">
-                <Clock className="w-4 h-4 text-amberwarm-600" />
-                點數累積與兌換明細
-              </h3>
-              {memberPointHistory.length === 0 ? (
-                <p className="text-xs text-espresso-400">尚無點數異動紀錄</p>
-              ) : (
-                <div className="divide-y divide-stone-100">
-                  {memberPointHistory.map((tx) => (
-                    <div key={tx.id} className="py-2.5 flex items-center justify-between text-xs">
-                      <div>
-                        <div className="font-semibold text-espresso-900">{tx.reason}</div>
-                        <div className="text-[11px] text-espresso-400 tabular-nums">
-                          {new Date(tx.createdAt).toLocaleString('zh-TW', {
-                            month: '2-digit',
-                            day: '2-digit',
-                            hour: '2-digit',
-                            minute: '2-digit',
-                          })}
-                        </div>
-                      </div>
-                      <div className="text-right tabular-nums">
-                        <div
-                          className={`font-extrabold ${
-                            tx.delta >= 0 ? 'text-emerald-700' : 'text-amberwarm-700'
-                          }`}
-                        >
-                          {tx.delta >= 0 ? `+${tx.delta}` : tx.delta} 點
-                        </div>
-                        <div className="text-[10px] text-espresso-400">
-                          餘額 {tx.balanceAfter}
-                        </div>
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              )}
-            </section>
-
-            {/* Recent Orders */}
-            <section className="rounded-3xl bg-white border border-stone-200/80 p-5 shadow-soft space-y-3">
-              <h3 className="text-sm font-bold text-espresso-900">近期點餐與兌換紀錄</h3>
-              {memberOrderHistory.length === 0 ? (
-                <p className="text-xs text-espresso-400">尚無歷史紀錄</p>
-              ) : (
-                <div className="space-y-2">
-                  {memberOrderHistory.slice(0, 6).map((ord) => (
-                    <div
-                      key={ord.id}
-                      className="rounded-2xl bg-cream-50 p-3 flex items-center justify-between text-xs"
-                    >
-                      <div>
-                        <div className="font-bold text-espresso-900 tabular-nums">
-                          #{ord.orderNumber} · {ord.tableNo}
-                        </div>
-                        <div className="text-espresso-500 mt-0.5">
-                          {ord.items.map((i) => `${i.productName}×${i.quantity}`).join('、')}
-                        </div>
-                      </div>
-                      <div className="text-right tabular-nums font-bold text-amberwarm-700">
-                        {ord.total === 0 && ord.pointsUsed > 0
-                          ? `-${ord.pointsUsed} 點`
-                          : `NT$${ord.total}`}
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              )}
-            </section>
           </div>
-        )}
-      </main>
 
-      {registeredMember && pageTab === 'order' && cart.length > 0 && (
-        <div className="fixed bottom-0 inset-x-0 z-40 p-4 bg-white/95 backdrop-blur-md border-t border-stone-200">
-          <div className="max-w-lg mx-auto">
+          {/* Sticky Bottom Checkout Bar (iChef style) */}
+          {cart.length > 0 && (
+            <div className="fixed bottom-4 inset-x-4 max-w-lg mx-auto z-40">
+              <button
+                type="button"
+                disabled={submitting}
+                onClick={handleSubmitOrder}
+                className="w-full min-h-[54px] px-5 rounded-full bg-espresso-900 hover:bg-espresso-700 text-white shadow-glass flex items-center justify-between cursor-pointer"
+              >
+                <span className="text-sm font-bold tabular-nums">
+                  送出{orderType === 'dine-in' ? `內用 (${tableNo})` : '外帶'}訂單 · {totalQty} 件
+                </span>
+                <span className="text-base font-extrabold tabular-nums">
+                  NT${totalAmount}
+                </span>
+              </button>
+            </div>
+          )}
+        </div>
+      ) : (
+        /* =====================================================================
+           TAB 2: OCARD-STYLE MEMBER CENTER UI (PDF Pages 4, 5, 6)
+           ===================================================================== */
+        <div className="max-w-lg mx-auto bg-white min-h-dvh pb-20 shadow-soft">
+          {/* Top Brand Bar */}
+          <div className="bg-[#23201E] text-white px-4 py-3 flex items-center justify-between">
             <button
               type="button"
-              disabled={submitting}
-              onClick={handleSubmitTakeout}
-              className="w-full min-h-[54px] px-6 rounded-3xl bg-[#06C755] text-white font-bold text-base hover:brightness-95 flex items-center justify-between cursor-pointer shadow-soft"
+              onClick={() => setPageTab('order')}
+              className="text-xs font-semibold text-cream-200 hover:text-white cursor-pointer"
             >
-              <span className="tabular-nums">送出外帶點餐 ({totalQty} 份)</span>
-              <span className="tabular-nums">NT${totalAmount}</span>
+              ← 外帶點餐
             </button>
+            <div className="text-sm font-bold">{db.settings.storeName}</div>
+            <button
+              type="button"
+              onClick={() => setMemberSubTab('news')}
+              aria-label="品牌通知"
+              className="w-8 h-8 rounded-full flex items-center justify-center hover:bg-white/10 cursor-pointer"
+            >
+              <Bell className="w-4 h-4" />
+            </button>
+          </div>
+
+          {/* Dark Hero Card with Avatar, Tier & Barcode Button (Page 6 Screenshot) */}
+          <div className="relative bg-gradient-to-b from-[#3A312C] via-[#2D2622] to-[#1D1917] text-white px-5 pt-7 pb-5 flex flex-col items-center">
+            <div className="w-20 h-20 rounded-full bg-cream-200 border-4 border-white/80 flex items-center justify-center text-espresso-900 font-extrabold text-2xl shadow-lg">
+              {registeredMember.name.slice(0, 1)}
+            </div>
+            <h1 className="mt-2.5 text-lg font-extrabold tracking-wide">
+              {registeredMember.name}
+            </h1>
+            <div className="text-xs font-semibold text-amber-300 tracking-widest uppercase">
+              {registeredMember.tier || 'VIP'}
+            </div>
+
+            <button
+              type="button"
+              onClick={() => setShowBarcodeModal(true)}
+              className="absolute right-4 bottom-4 flex flex-col items-center gap-0.5 px-3 py-1.5 rounded-xl bg-white/10 hover:bg-white/20 text-white cursor-pointer"
+            >
+              <QrCode className="w-5 h-5" />
+              <span className="text-[10px] font-bold">條碼</span>
+            </button>
+          </div>
+
+          {/* Ocard 4-Column Tab Strip */}
+          <div className="grid grid-cols-4 bg-[#26221F] text-stone-300 border-t border-white/10">
+            {[
+              {
+                id: 'points' as const,
+                label: '點數',
+                top: <span className="text-xl font-extrabold tabular-nums text-white">{registeredMember.points}</span>,
+              },
+              {
+                id: 'vouchers' as const,
+                label: '禮物券',
+                top: (
+                  <span className="text-xl font-extrabold tabular-nums text-white">
+                    {registeredMember.vouchers?.filter((v) => v.status === 'available').length ?? 0}
+                  </span>
+                ),
+              },
+              {
+                id: 'news' as const,
+                label: '品牌動態',
+                top: <Newspaper className="w-5 h-5 text-stone-200" />,
+              },
+              {
+                id: 'info' as const,
+                label: '品牌資訊',
+                top: <Store className="w-5 h-5 text-stone-200" />,
+              },
+            ].map((t) => {
+              const active = memberSubTab === t.id;
+              return (
+                <button
+                  key={t.id}
+                  type="button"
+                  onClick={() => setMemberSubTab(t.id)}
+                  className={`py-3 flex flex-col items-center justify-center gap-1 border-b-3 transition-colors cursor-pointer ${
+                    active
+                      ? 'border-amber-400 text-white bg-white/5'
+                      : 'border-transparent text-stone-400'
+                  }`}
+                >
+                  <div className="h-7 flex items-center justify-center">{t.top}</div>
+                  <span className="text-[11px] font-bold">{t.label}</span>
+                </button>
+              );
+            })}
+          </div>
+
+          {/* SUBTAB 1: POINTS REWARDS, HISTORY & RULES (Pages 4-6) */}
+          {memberSubTab === 'points' && (
+            <div className="p-4 space-y-6">
+              {redeemError && (
+                <div className="rounded-2xl bg-red-50 border border-red-200 px-3.5 py-2.5 text-xs font-bold text-red-700">
+                  {redeemError}
+                </div>
+              )}
+              {redeemOrder && (
+                <div className="rounded-2xl bg-emerald-50 border border-emerald-200 px-3.5 py-2.5 text-xs text-emerald-900">
+                  <div className="font-extrabold">
+                    兌換成功！單號 #{redeemOrder.orderNumber} 已送至門市出餐
+                  </div>
+                </div>
+              )}
+
+              {/* 點數獎勵 Cards (Page 4) */}
+              <section className="space-y-2.5">
+                <h2 className="text-sm font-extrabold text-espresso-900">點數獎勵</h2>
+
+                <div className="rounded-2xl bg-gradient-to-r from-[#8D7C72] to-[#A99A90] text-white px-4 py-4 flex items-center justify-between shadow-sm">
+                  <div>
+                    <div className="text-sm font-bold">消費折抵優惠</div>
+                    <div className="text-[11px] text-white/80">
+                      結帳時報手機號碼可直接以點數折現
+                    </div>
+                  </div>
+                  <div className="text-right tabular-nums">
+                    <span className="text-2xl font-extrabold">1</span>
+                    <span className="text-xs ml-1">點</span>
+                  </div>
+                </div>
+
+                {redeemableProducts.map((p) => {
+                  const pts = p.redeemPoints || 0;
+                  const canRedeem = registeredMember.points >= pts;
+                  return (
+                    <button
+                      key={p.id}
+                      type="button"
+                      disabled={!canRedeem}
+                      onClick={() => void handleRedeemProduct(p)}
+                      className={`w-full rounded-2xl px-4 py-4 text-left text-white flex items-center justify-between shadow-sm transition-all ${
+                        canRedeem
+                          ? 'bg-gradient-to-r from-[#362E2A] via-[#4C403A] to-[#2B2420] hover:opacity-95 cursor-pointer'
+                          : 'bg-gradient-to-r from-[#524A45] to-[#3B3430] opacity-75 cursor-not-allowed'
+                      }`}
+                    >
+                      <div className="min-w-0 pr-3">
+                        <div className="text-sm font-bold truncate">
+                          [{db.settings.storeName}] {p.name}
+                        </div>
+                        <div className="text-[11px] text-stone-300 mt-0.5">
+                          {canRedeem ? '點擊立即以點數兌換' : `尚差 ${pts - registeredMember.points} 點`}
+                        </div>
+                      </div>
+                      <div className="text-right tabular-nums shrink-0">
+                        <span className="text-2xl font-extrabold">{pts}</span>
+                        <span className="text-xs ml-1">點</span>
+                      </div>
+                    </button>
+                  );
+                })}
+              </section>
+
+              {/* 點數歷史 Ledger (Page 5) */}
+              <section className="space-y-3 pt-2 border-t border-stone-200">
+                <h2 className="text-sm font-extrabold text-espresso-900">點數歷史</h2>
+                {memberPointHistory.length === 0 ? (
+                  <p className="text-xs text-espresso-400">尚無點數異動紀錄</p>
+                ) : (
+                  <div className="divide-y divide-stone-100">
+                    {(showAllHistory
+                      ? memberPointHistory
+                      : memberPointHistory.slice(0, 5)
+                    ).map((tx) => {
+                      const createdStr = new Date(tx.createdAt).toLocaleDateString('zh-TW');
+                      const expStr = tx.expiresAt
+                        ? new Date(tx.expiresAt).toLocaleDateString('zh-TW')
+                        : new Date(tx.createdAt + 86400000 * 180).toLocaleDateString('zh-TW');
+                      return (
+                        <div key={tx.id} className="py-3 flex items-start justify-between gap-2">
+                          <div className="space-y-0.5">
+                            <div className="text-xs font-semibold text-espresso-900">
+                              {tx.reason}
+                            </div>
+                            <div className="text-[11px] text-espresso-400 tabular-nums">
+                              {createdStr}
+                              {tx.delta > 0 && ` · 使用期限 ${expStr}`}
+                            </div>
+                          </div>
+                          <div className="flex items-center gap-1 shrink-0">
+                            <span
+                              className={`text-xs font-extrabold tabular-nums ${
+                                tx.delta >= 0 ? 'text-emerald-700' : 'text-amberwarm-700'
+                              }`}
+                            >
+                              {tx.delta >= 0 ? `+${tx.delta}` : tx.delta} 點
+                            </span>
+                            <ChevronDown className="w-3.5 h-3.5 text-espresso-300" />
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+
+                {memberPointHistory.length > 5 && (
+                  <div className="text-center">
+                    <button
+                      type="button"
+                      onClick={() => setShowAllHistory((v) => !v)}
+                      className="px-5 py-2 rounded-xl bg-stone-100 hover:bg-stone-200 text-xs font-bold text-espresso-700 cursor-pointer"
+                    >
+                      {showAllHistory ? '收合紀錄' : '查看更多'}
+                    </button>
+                  </div>
+                )}
+              </section>
+
+              {/* 點數規則 (Page 6) */}
+              <section className="pt-3 border-t border-stone-200 text-xs text-espresso-500 leading-relaxed whitespace-pre-line">
+                {db.settings.pointsRulesText}
+              </section>
+            </div>
+          )}
+
+          {/* SUBTAB 2: VOUCHERS */}
+          {memberSubTab === 'vouchers' && (
+            <div className="p-4 space-y-3">
+              <h2 className="text-sm font-extrabold text-espresso-900">我的禮物券</h2>
+              {(registeredMember.vouchers?.length ?? 0) === 0 ? (
+                <div className="rounded-3xl bg-cream-50 p-8 text-center text-xs text-espresso-400">
+                  目前尚無可用的禮物券
+                </div>
+              ) : (
+                registeredMember.vouchers?.map((v) => (
+                  <div
+                    key={v.id}
+                    className="rounded-3xl border border-amberwarm-200 bg-amberwarm-50 p-4 flex items-center justify-between gap-3"
+                  >
+                    <div>
+                      <div className="text-sm font-extrabold text-espresso-900 flex items-center gap-1.5">
+                        <Ticket className="w-4 h-4 text-amberwarm-600" />
+                        {v.title}
+                      </div>
+                      <div className="text-xs text-espresso-600 mt-0.5">{v.subtitle}</div>
+                      <div className="text-[11px] text-espresso-400 mt-1 tabular-nums">
+                        代碼：{v.code} · 到期：{new Date(v.expiresAt).toLocaleDateString('zh-TW')}
+                      </div>
+                    </div>
+                    <span className="px-3 py-1 rounded-full bg-white text-amberwarm-700 text-xs font-bold">
+                      {v.status === 'available' ? '可使用' : '已使用'}
+                    </span>
+                  </div>
+                ))
+              )}
+            </div>
+          )}
+
+          {/* SUBTAB 3: BRAND NEWS */}
+          {memberSubTab === 'news' && (
+            <div className="p-4 space-y-3">
+              <h2 className="text-sm font-extrabold text-espresso-900">品牌最新動態</h2>
+              {(activeStore?.brandNews ?? []).map((n) => (
+                <div
+                  key={n.id}
+                  className="rounded-3xl border border-stone-200 bg-cream-50 p-4 space-y-1.5"
+                >
+                  <div className="flex items-center justify-between">
+                    <span className="px-2.5 py-0.5 rounded-full bg-espresso-900 text-white text-[10px] font-bold">
+                      {n.tag}
+                    </span>
+                    <span className="text-[11px] text-espresso-400 tabular-nums">
+                      {new Date(n.publishedAt).toLocaleDateString('zh-TW')}
+                    </span>
+                  </div>
+                  <div className="text-sm font-extrabold text-espresso-900">{n.title}</div>
+                  <p className="text-xs text-espresso-600 leading-relaxed">{n.summary}</p>
+                </div>
+              ))}
+            </div>
+          )}
+
+          {/* SUBTAB 4: BRAND INFO */}
+          {memberSubTab === 'info' && (
+            <div className="p-4 space-y-3">
+              <h2 className="text-sm font-extrabold text-espresso-900">門市品牌資訊</h2>
+              <div className="rounded-3xl border border-stone-200 bg-cream-50 p-4 space-y-3 text-xs text-espresso-700">
+                <div className="flex items-start gap-2">
+                  <Store className="w-4 h-4 text-amberwarm-600 shrink-0 mt-0.5" />
+                  <div>
+                    <div className="font-bold text-espresso-900">{db.settings.storeName}</div>
+                    <div>{db.settings.businessHoursText}</div>
+                  </div>
+                </div>
+                <div className="flex items-start gap-2">
+                  <MapPin className="w-4 h-4 text-amberwarm-600 shrink-0 mt-0.5" />
+                  <span>{db.settings.storeAddress}</span>
+                </div>
+                <div className="flex items-center gap-2">
+                  <Phone className="w-4 h-4 text-amberwarm-600 shrink-0" />
+                  <span className="tabular-nums">{db.settings.storePhone}</span>
+                </div>
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Member Barcode Modal */}
+      {showBarcodeModal && registeredMember && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-espresso-900/60 backdrop-blur-sm"
+          role="dialog"
+          aria-modal="true"
+        >
+          <div className="w-full max-w-sm rounded-4xl bg-white p-6 space-y-4 text-center shadow-glass">
+            <div className="flex items-center justify-between">
+              <span className="text-sm font-extrabold text-espresso-900">會員結帳條碼</span>
+              <button
+                type="button"
+                onClick={() => setShowBarcodeModal(false)}
+                className="w-9 h-9 rounded-full bg-cream-100 flex items-center justify-center cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <QrCodeCard
+              url={registeredMember.barcodeCode || registeredMember.phone}
+              title={registeredMember.name}
+              subtitle={`手機：${registeredMember.phone} · 點數 ${registeredMember.points} 點`}
+              size={180}
+            />
           </div>
         </div>
       )}

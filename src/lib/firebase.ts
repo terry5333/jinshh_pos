@@ -1,13 +1,15 @@
 import { initializeApp, getApps, type FirebaseApp } from 'firebase/app';
 import { getAuth, signInAnonymously, type Auth } from 'firebase/auth';
 import {
-  getFirestore,
+  collection,
   doc,
+  getDoc,
+  getFirestore,
   onSnapshot,
   setDoc,
   type Firestore,
 } from 'firebase/firestore';
-import type { PosDatabaseState } from '@/types/pos';
+import type { PosDatabaseState, StoreTenant } from '@/types/pos';
 
 const firebaseConfig = {
   apiKey: process.env.NEXT_PUBLIC_FIREBASE_API_KEY,
@@ -116,4 +118,122 @@ export async function pushPosStateRemote(state: PosDatabaseState): Promise<void>
   // Strip undefined fields safely before writing to Firestore
   const cleanState = JSON.parse(JSON.stringify(state)) as PosDatabaseState;
   await setDoc(ref, cleanState, { merge: false });
+}
+
+export interface PlatformMetaDoc {
+  defaultStoreId: string;
+  storeIds: string[];
+  updatedAt: number;
+}
+
+const STORES_COLLECTION = 'warmpos_stores';
+const PLATFORM_COLLECTION = 'warmpos_platform';
+const PLATFORM_META_DOC = 'meta';
+
+export async function fetchLegacyMainStateOnce(): Promise<PosDatabaseState | null> {
+  const db = getFirebaseDb();
+  if (!db) return null;
+  await ensureFirebaseAuth();
+  const snap = await getDoc(doc(db, FIRESTORE_COLLECTION, FIRESTORE_DOC_ID));
+  if (!snap.exists()) return null;
+  return snap.data() as PosDatabaseState;
+}
+
+export function subscribeAllStoresRemote(
+  onData: (stores: Record<string, StoreTenant>) => void,
+  onError: (err: Error) => void
+): (() => void) | null {
+  const db = getFirebaseDb();
+  if (!db) return null;
+
+  let unsubSnapshot: (() => void) | null = null;
+  let cancelled = false;
+
+  void ensureFirebaseAuth()
+    .then(() => {
+      if (cancelled) return;
+      const colRef = collection(db, STORES_COLLECTION);
+      unsubSnapshot = onSnapshot(
+        colRef,
+        (snap) => {
+          const map: Record<string, StoreTenant> = {};
+          snap.forEach((docSnap) => {
+            const data = docSnap.data() as StoreTenant;
+            if (data?.id) {
+              map[data.id] = data;
+            }
+          });
+          onData(map);
+        },
+        (error) => {
+          onError(error);
+        }
+      );
+    })
+    .catch((err) => {
+      if (!cancelled) {
+        onError(err instanceof Error ? err : new Error(String(err)));
+      }
+    });
+
+  return () => {
+    cancelled = true;
+    unsubSnapshot?.();
+  };
+}
+
+export async function pushStoreTenantRemote(store: StoreTenant): Promise<void> {
+  const db = getFirebaseDb();
+  if (!db) return;
+  await ensureFirebaseAuth();
+  const ref = doc(db, STORES_COLLECTION, store.id);
+  const cleanStore = JSON.parse(JSON.stringify(store)) as StoreTenant;
+  await setDoc(ref, cleanStore, { merge: false });
+}
+
+export function subscribePlatformMetaRemote(
+  onData: (meta: PlatformMetaDoc) => void,
+  onError: (err: Error) => void
+): (() => void) | null {
+  const db = getFirebaseDb();
+  if (!db) return null;
+
+  let unsubSnapshot: (() => void) | null = null;
+  let cancelled = false;
+
+  void ensureFirebaseAuth()
+    .then(() => {
+      if (cancelled) return;
+      const ref = doc(db, PLATFORM_COLLECTION, PLATFORM_META_DOC);
+      unsubSnapshot = onSnapshot(
+        ref,
+        (snap) => {
+          if (snap.exists()) {
+            onData(snap.data() as PlatformMetaDoc);
+          }
+        },
+        (error) => {
+          onError(error);
+        }
+      );
+    })
+    .catch((err) => {
+      if (!cancelled) {
+        onError(err instanceof Error ? err : new Error(String(err)));
+      }
+    });
+
+  return () => {
+    cancelled = true;
+    unsubSnapshot?.();
+  };
+}
+
+export async function pushPlatformMetaRemote(meta: PlatformMetaDoc): Promise<void> {
+  const db = getFirebaseDb();
+  if (!db) return;
+  await ensureFirebaseAuth();
+  const ref = doc(db, PLATFORM_COLLECTION, PLATFORM_META_DOC);
+  const cleanMeta = JSON.parse(JSON.stringify(meta)) as PlatformMetaDoc;
+  await setDoc(ref, cleanMeta, { merge: false });
 }

@@ -1,23 +1,32 @@
 import { hashPattern } from './crypto';
 import type {
+  BrandNewsItem,
   Category,
   DiningTable,
   Employee,
   Member,
   ModifierGroup,
   Order,
+  PlatformDatabaseState,
   PointTransaction,
   PosDatabaseState,
   Product,
   StoreSettings,
+  StoreTenant,
 } from '@/types/pos';
 
+export const DEFAULT_STORE_ID = 'jinshh';
 export const STORE_NAME =
   process.env.NEXT_PUBLIC_STORE_NAME || '金山隆蒜味肉羹';
 
 export const DEFAULT_PATTERNS = {
   staff: '0-1-2-5-8',
   manager: '0-3-6-7-8',
+} as const;
+
+export const DEFAULT_PINS = {
+  staff: '1111',
+  manager: '0000',
 } as const;
 
 export const INITIAL_MODIFIER_TEMPLATES: ModifierGroup[] = [
@@ -88,12 +97,16 @@ export const INITIAL_CATEGORIES: Category[] = [
 ];
 
 export const INITIAL_TABLES: DiningTable[] = [
-  { id: 'tbl-1', name: '1桌', seats: 4, active: true },
-  { id: 'tbl-2', name: '2桌', seats: 4, active: true },
-  { id: 'tbl-3', name: '3桌', seats: 2, active: true },
-  { id: 'tbl-4', name: '4桌', seats: 2, active: true },
-  { id: 'tbl-5', name: '5桌', seats: 6, active: true },
-  { id: 'tbl-6', name: '6桌', seats: 4, active: true },
+  { id: 'tbl-1', name: '1桌', seats: 4, active: true, shape: 'square', x: 6, y: 10, width: 17, height: 22 },
+  { id: 'tbl-2', name: '2桌', seats: 4, active: true, shape: 'square', x: 10, y: 40, width: 17, height: 22 },
+  { id: 'tbl-3', name: '3桌', seats: 2, active: true, shape: 'circle', x: 10, y: 70, width: 16, height: 22 },
+  { id: 'tbl-4', name: '4桌', seats: 4, active: true, shape: 'square', x: 30, y: 10, width: 17, height: 22 },
+  { id: 'tbl-5', name: '5桌', seats: 6, active: true, shape: 'square', x: 54, y: 10, width: 17, height: 22 },
+  { id: 'tbl-6', name: '6桌', seats: 4, active: true, shape: 'square', x: 34, y: 40, width: 17, height: 22 },
+  { id: 'tbl-7', name: '7桌', seats: 4, active: true, shape: 'circle', x: 34, y: 70, width: 16, height: 22 },
+  { id: 'tbl-8', name: '8桌', seats: 4, active: true, shape: 'circle', x: 56, y: 40, width: 16, height: 22 },
+  { id: 'tbl-9', name: '9桌', seats: 6, active: true, shape: 'circle', x: 56, y: 70, width: 16, height: 22 },
+  { id: 'tbl-10', name: '10桌', seats: 4, active: true, shape: 'square', x: 77, y: 10, width: 17, height: 22 },
 ];
 
 export const INITIAL_SETTINGS: StoreSettings = {
@@ -113,10 +126,18 @@ export const INITIAL_SETTINGS: StoreSettings = {
     card: true,
     line_pay: true,
   },
+  kdsEnabled: true,
   kdsWarnMinutes: 5,
   kdsSoundEnabled: true,
-  pointsEarnPerAmount: 30,
+  printerEnabled: false,
+  printerName: '尚未配對出單機',
+  cashDrawerEnabled: false,
+  cashDrawerPulseOnCash: true,
+  pointsEarnPerAmount: 20,
   pointsRedeemValue: 1,
+  minRedeemOrderTotal: 0,
+  pointsRulesText:
+    '一、點數累計規則\n1. 消費累點：會員單筆消費每滿新台幣 20 元即可累積 1 點，未滿部分恕不列入累計。\n2. 主動出示：結帳時請主動出示您的會員條碼或電話號碼以利累點。\n3. 有效期限：點數有效期限為 180 天，自累積當天起算。\n\n二、點數使用與兌換\n1. 會員點數可於結帳時直接折抵消費或於點數獎勵兌換精選餐點。\n2. 兌換贈品以現場實物為準，不得要求更換其他品項或折現。',
   quickNotes: ['不要香菜', '蒜泥多一點', '辣另外放', '湯多一點', '餐具1份', '外帶分開裝'],
 };
 
@@ -127,6 +148,9 @@ export const INITIAL_EMPLOYEES: Employee[] = [
     title: '早班店員',
     role: 'staff',
     patternHash: hashPattern(DEFAULT_PATTERNS.staff),
+    pinHash: hashPattern(DEFAULT_PINS.staff),
+    lineBindCode: 'BIND-EMP-01',
+    isStoreManager: false,
     active: true,
   },
   {
@@ -135,6 +159,9 @@ export const INITIAL_EMPLOYEES: Employee[] = [
     title: '門市店長',
     role: 'manager',
     patternHash: hashPattern(DEFAULT_PATTERNS.manager),
+    pinHash: hashPattern(DEFAULT_PINS.manager),
+    lineBindCode: 'BIND-MGR-01',
+    isStoreManager: true,
     active: true,
   },
 ];
@@ -284,6 +311,19 @@ export const INITIAL_MEMBERS: Member[] = [
     phone: '0912345678',
     lineUserId: 'U_MOCK_8821A0912',
     name: '王雅婷',
+    tier: 'VIP',
+    barcodeCode: 'VIP-0912345678',
+    vouchers: [
+      {
+        id: 'vch-1',
+        title: '燙季節青菜免費兌換券',
+        subtitle: '內用 / 外帶滿百即可使用',
+        code: 'JSH-VEG-01',
+        status: 'available',
+        expiresAt: Date.now() + 86400000 * 45,
+      },
+    ],
+    lineBoundAt: Date.now() - 86400000 * 30,
     points: 120,
     totalSpent: 3600,
     createdAt: Date.now() - 86400000 * 30,
@@ -293,9 +333,30 @@ export const INITIAL_MEMBERS: Member[] = [
     phone: '0987654321',
     lineUserId: 'U_MOCK_3910B0987',
     name: '張家豪',
+    tier: 'VIP',
+    barcodeCode: 'VIP-0987654321',
+    vouchers: [],
+    lineBoundAt: Date.now() - 86400000 * 12,
     points: 45,
     totalSpent: 1350,
     createdAt: Date.now() - 86400000 * 12,
+  },
+];
+
+export const INITIAL_BRAND_NEWS: BrandNewsItem[] = [
+  {
+    id: 'news-1',
+    title: '冬季限定・現磨黑蒜肉羹溫暖上市',
+    summary: '嚴選雲林發酵黑蒜熬煮濃醇湯頭，搭配每日現做赤肉羹，點餐享會員雙倍集點。',
+    tag: '新品上市',
+    publishedAt: Date.now() - 86400000 * 2,
+  },
+  {
+    id: 'news-2',
+    title: 'LINE 會員線上外帶免排隊',
+    summary: '綁定官方帳號即可透過圖文選單快速外帶下單，到店直接取餐並自動累積點數！',
+    tag: '會員福利',
+    publishedAt: Date.now() - 86400000 * 7,
   },
 ];
 
@@ -305,7 +366,11 @@ export const INITIAL_POINT_TRANSACTIONS: PointTransaction[] = [
     memberId: 'mem-01',
     delta: 5,
     balanceAfter: 120,
-    reason: '門市消費集點 (#001)',
+    reason: '於 金山隆蒜味肉羹，消費 $155，累積了 5 點',
+    storeName: '金山隆蒜味肉羹',
+    amountSpent: 155,
+    kind: 'earn',
+    expiresAt: Date.now() + 86400000 * 180,
     orderNumber: '001',
     createdAt: Date.now() - 1000 * 60 * 35,
   },
@@ -314,7 +379,11 @@ export const INITIAL_POINT_TRANSACTIONS: PointTransaction[] = [
     memberId: 'mem-02',
     delta: 3,
     balanceAfter: 45,
-    reason: 'LIFF 掃碼消費集點 (#003)',
+    reason: '於 金山隆蒜味肉羹，消費 $105，累積了 3 點',
+    storeName: '金山隆蒜味肉羹',
+    amountSpent: 105,
+    kind: 'earn',
+    expiresAt: Date.now() + 86400000 * 180,
     orderNumber: '003',
     createdAt: Date.now() - 1000 * 60 * 2,
   },
@@ -492,5 +561,86 @@ export function createInitialSeedState(): PosDatabaseState {
     ],
     linePreviews: [],
     orderSequence: 4,
+  };
+}
+
+export function createStoreTenantSeed(options: {
+  id: string;
+  storeName: string;
+  storeCode: string;
+  password: string;
+  onboardingCompleted?: boolean;
+  emptyMenu?: boolean;
+}): StoreTenant {
+  const baseDb = createInitialSeedState();
+  const safeId = options.id
+    .toLowerCase()
+    .replace(/[^a-z0-9-_]/g, '')
+    .slice(0, 32) || `store-${Date.now().toString(36)}`;
+
+  const db: PosDatabaseState = options.emptyMenu
+    ? {
+        ...baseDb,
+        employees: [],
+        orders: [],
+        heldOrders: [],
+        members: [],
+        pointTransactions: [],
+        auditLogs: [],
+        linePreviews: [],
+        orderSequence: 1,
+        settings: {
+          ...INITIAL_SETTINGS,
+          storeName: options.storeName,
+        },
+      }
+    : {
+        ...baseDb,
+        settings: {
+          ...baseDb.settings,
+          storeName: options.storeName,
+        },
+      };
+
+  return {
+    id: safeId,
+    storeCode: options.storeCode.trim().toUpperCase(),
+    storePasswordHash: hashPattern(options.password.trim()),
+    storePasswordHint: options.password.trim(),
+    onboardingCompleted: options.onboardingCompleted ?? false,
+    createdAt: Date.now(),
+    lineConfig: {
+      channelId: safeId === DEFAULT_STORE_ID ? '2013297575' : '',
+      channelSecret: '',
+      channelAccessToken: '',
+      liffId:
+        safeId === DEFAULT_STORE_ID
+          ? process.env.NEXT_PUBLIC_LIFF_ID || '2013297665-QsCWKIfI'
+          : '',
+      oaBasicId: '',
+      managerLineUserId:
+        safeId === DEFAULT_STORE_ID ? 'U4eb19e77081da176374f8548c893ba08' : '',
+    },
+    brandNews: INITIAL_BRAND_NEWS,
+    db,
+  };
+}
+
+export function createInitialPlatformState(): PlatformDatabaseState {
+  const defaultStore = createStoreTenantSeed({
+    id: DEFAULT_STORE_ID,
+    storeName: STORE_NAME,
+    storeCode: 'JSH01',
+    password: '1234',
+    onboardingCompleted: true,
+    emptyMenu: false,
+  });
+
+  return {
+    stores: {
+      [defaultStore.id]: defaultStore,
+    },
+    defaultStoreId: defaultStore.id,
+    updatedAt: Date.now(),
   };
 }

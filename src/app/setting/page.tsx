@@ -24,6 +24,14 @@ import { QrCodeCard } from '@/components/common/QrCodeCard';
 import { LineFlexPreviewCard } from '@/components/line/LineFlexPreviewCard';
 import { MenuManagerPanel } from '@/components/setting/MenuManagerPanel';
 import { MemberCenterPanel } from '@/components/setting/MemberCenterPanel';
+import { NumericInput } from '@/components/common/VirtualNumericKeypad';
+import { hashPattern } from '@/lib/crypto';
+import {
+  connectThermalPrinter,
+  hasConnectedSerialPrinter,
+  isWebSerialSupported,
+  triggerCashDrawerPulse,
+} from '@/services/hardwareService';
 import { usePos } from '@/lib/store';
 import type { Employee, EmployeeRole, Order } from '@/types/pos';
 
@@ -44,6 +52,8 @@ const PAYMENT_LABELS: Record<Order['paymentMethod'], string> = {
 export default function SettingPage() {
   const {
     db,
+    activeStoreId,
+    activeStore,
     hydrated,
     currentEmployee,
     lowStockProducts,
@@ -52,6 +62,7 @@ export default function SettingPage() {
     deleteTable,
     voidOrder,
     updateEmployeePattern,
+    updateEmployeeDetails,
     createEmployee,
     triggerDailyReportLine,
     triggerLowStockLine,
@@ -59,6 +70,9 @@ export default function SettingPage() {
 
   const [section, setSection] = useState<SettingSection>('menu');
   const [toastMsg, setToastMsg] = useState<string | null>(null);
+  const [pinDraftEmp, setPinDraftEmp] = useState<{ id: string; name: string; pin: string } | null>(
+    null
+  );
 
   // Quick Note input
   const [newQuickNote, setNewQuickNote] = useState('');
@@ -105,11 +119,11 @@ export default function SettingPage() {
   const activeManager = currentEmployee;
 
   const qrBaseUrl = useMemo(() => {
-    const liffId = process.env.NEXT_PUBLIC_LIFF_ID;
+    const liffId = activeStore?.lineConfig.liffId || process.env.NEXT_PUBLIC_LIFF_ID;
     if (liffId) return `https://liff.line.me/${liffId}`;
-    if (typeof window !== 'undefined') return `${window.location.origin}/liff`;
-    return 'https://jinshh-pos.vercel.app/liff';
-  }, []);
+    if (typeof window !== 'undefined') return `${window.location.origin}/${activeStoreId}/liff`;
+    return `https://jinshh-pos.vercel.app/${activeStoreId}/liff`;
+  }, [activeStore?.lineConfig.liffId, activeStoreId]);
 
   const analytics = useMemo(() => {
     const validOrders = db.orders.filter((o) => o.status !== 'voided');
@@ -248,7 +262,7 @@ export default function SettingPage() {
                 </div>
               </div>
               <Link
-                href="/"
+                href={`/${activeStoreId}/pos`}
                 className="min-h-[36px] px-3 rounded-xl bg-cream-100 hover:bg-cream-200 text-xs font-bold text-espresso-800 inline-flex items-center gap-1"
               >
                 <ArrowLeft className="w-3.5 h-3.5" />
@@ -345,40 +359,28 @@ export default function SettingPage() {
                     />
                   </label>
                   <div className="grid grid-cols-2 gap-2">
-                    <div>
-                      <label className="block text-xs font-bold text-espresso-600 mb-1">
-                        KDS 逾時提醒 (分鐘)
-                      </label>
-                      <input
-                        type="number"
-                        min={1}
-                        value={db.settings.kdsWarnMinutes}
-                        onChange={(e) =>
-                          updateSettings(
-                            { kdsWarnMinutes: Math.max(1, Number(e.target.value) || 5) },
-                            activeManager
-                          )
-                        }
-                        className="w-full min-h-[40px] px-3 rounded-xl bg-cream-50 border border-stone-200 text-sm tabular-nums"
-                      />
-                    </div>
-                    <div>
-                      <label className="block text-xs font-bold text-espresso-600 mb-1">
-                        外帶預估時間 (分鐘)
-                      </label>
-                      <input
-                        type="number"
-                        min={1}
-                        value={db.settings.takeoutPrepMinutes}
-                        onChange={(e) =>
-                          updateSettings(
-                            { takeoutPrepMinutes: Math.max(1, Number(e.target.value) || 10) },
-                            activeManager
-                          )
-                        }
-                        className="w-full min-h-[40px] px-3 rounded-xl bg-cream-50 border border-stone-200 text-sm tabular-nums"
-                      />
-                    </div>
+                    <NumericInput
+                      label="KDS 逾時提醒 (分鐘)"
+                      value={db.settings.kdsWarnMinutes}
+                      onChangeValue={(v) =>
+                        updateSettings(
+                          { kdsWarnMinutes: Math.max(1, Number(v) || 5) },
+                          activeManager
+                        )
+                      }
+                      maxLength={3}
+                    />
+                    <NumericInput
+                      label="外帶預估時間 (分鐘)"
+                      value={db.settings.takeoutPrepMinutes}
+                      onChangeValue={(v) =>
+                        updateSettings(
+                          { takeoutPrepMinutes: Math.max(1, Number(v) || 10) },
+                          activeManager
+                        )
+                      }
+                      maxLength={3}
+                    />
                   </div>
                 </section>
               </div>
@@ -437,6 +439,95 @@ export default function SettingPage() {
                       新增
                     </button>
                   </form>
+                </div>
+              </section>
+
+              {/* Hardware: Printer, Cash Drawer & KDS Toggle (Editable Anytime) */}
+              <section className="rounded-3xl bg-white border border-stone-200/80 p-5 shadow-soft space-y-4">
+                <div>
+                  <h2 className="text-base font-bold text-espresso-900">
+                    出單機・錢櫃・KDS 設備選配（開站後隨時可調整）
+                  </h2>
+                  <p className="text-xs text-espresso-500 mt-0.5">
+                    開啟後自動整合 WebSerial ESC/POS 熱感應出單與現金結帳彈開錢櫃
+                  </p>
+                </div>
+                <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                  <label className="p-3.5 rounded-2xl bg-cream-50 border border-stone-200 flex items-center justify-between gap-2 cursor-pointer">
+                    <div>
+                      <div className="text-xs font-bold text-espresso-900">KDS 廚房看板</div>
+                      <div className="text-[11px] text-espresso-500">顯示廚房即時製作畫面</div>
+                    </div>
+                    <input
+                      type="checkbox"
+                      checked={db.settings.kdsEnabled !== false}
+                      onChange={(e) => {
+                        updateSettings({ kdsEnabled: e.target.checked }, activeManager);
+                        showToast(`KDS 模式已${e.target.checked ? '開啟' : '關閉'}`);
+                      }}
+                      className="w-5 h-5 accent-amberwarm-600"
+                    />
+                  </label>
+
+                  <div className="p-3.5 rounded-2xl bg-cream-50 border border-stone-200 flex items-center justify-between gap-2">
+                    <div className="min-w-0">
+                      <div className="text-xs font-bold text-espresso-900 truncate">
+                        出單機：{hasConnectedSerialPrinter() ? '已連線' : db.settings.printerName || '未配對'}
+                      </div>
+                      <div className="text-[11px] text-espresso-500">WebSerial / 熱感應列印</div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        if (!isWebSerialSupported()) {
+                          updateSettings({ printerEnabled: !db.settings.printerEnabled }, activeManager);
+                          showToast('此裝置不支援 WebSerial，已切換瀏覽器熱感應列印設定');
+                          return;
+                        }
+                        try {
+                          const res = await connectThermalPrinter(9600);
+                          updateSettings(
+                            { printerEnabled: true, printerName: res.label },
+                            activeManager
+                          );
+                          showToast(`出單機配對成功：${res.label}`);
+                        } catch (err) {
+                          showToast(err instanceof Error ? err.message : '出單機連線取消');
+                        }
+                      }}
+                      className="min-h-[34px] px-3 rounded-xl bg-white border border-stone-200 text-xs font-bold cursor-pointer shrink-0"
+                    >
+                      配對
+                    </button>
+                  </div>
+
+                  <div className="p-3.5 rounded-2xl bg-cream-50 border border-stone-200 flex items-center justify-between gap-2">
+                    <div>
+                      <div className="text-xs font-bold text-espresso-900">連動錢櫃</div>
+                      <div className="text-[11px] text-espresso-500">現金結帳自動彈開</div>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          const res = await triggerCashDrawerPulse();
+                          showToast(res.message);
+                        }}
+                        className="min-h-[32px] px-2.5 rounded-lg bg-white border border-stone-200 text-[11px] font-bold cursor-pointer"
+                      >
+                        測試
+                      </button>
+                      <input
+                        type="checkbox"
+                        checked={Boolean(db.settings.cashDrawerEnabled)}
+                        onChange={(e) => {
+                          updateSettings({ cashDrawerEnabled: e.target.checked }, activeManager);
+                          showToast(`連動錢櫃已${e.target.checked ? '開啟' : '關閉'}`);
+                        }}
+                        className="w-5 h-5 accent-amberwarm-600 cursor-pointer"
+                      />
+                    </div>
+                  </div>
                 </div>
               </section>
 
@@ -500,16 +591,14 @@ export default function SettingPage() {
                     className="w-full min-h-[42px] px-3 rounded-2xl bg-cream-50 border border-stone-200 text-sm"
                   />
                 </div>
-                <div className="w-28">
-                  <label className="block text-xs font-bold text-espresso-700 mb-1">座位數</label>
-                  <input
-                    type="number"
-                    min={1}
+                <div className="w-36">
+                  <NumericInput
+                    label="座位數"
                     value={newTableForm.seats}
-                    onChange={(e) =>
-                      setNewTableForm((p) => ({ ...p, seats: Number(e.target.value) || 2 }))
+                    onChangeValue={(v) =>
+                      setNewTableForm((p) => ({ ...p, seats: Number(v) || 2 }))
                     }
-                    className="w-full min-h-[42px] px-3 rounded-2xl bg-cream-50 border border-stone-200 text-sm tabular-nums"
+                    maxLength={2}
                   />
                 </div>
                 <button
@@ -858,25 +947,47 @@ export default function SettingPage() {
               <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
                 <div className="lg:col-span-5 space-y-4">
                   <section className="rounded-3xl bg-white border border-stone-200/80 p-5 shadow-soft space-y-3">
-                    <h3 className="text-sm font-bold text-espresso-900">員工圖形鎖管理</h3>
+                    <h3 className="text-sm font-bold text-espresso-900">員工圖形鎖、PIN 碼與 LINE 業績推播綁定</h3>
                     {db.employees.map((emp) => (
                       <div
                         key={emp.id}
-                        className="p-3 rounded-2xl bg-cream-50 border border-stone-200/70 flex items-center justify-between"
+                        className="p-3 rounded-2xl bg-cream-50 border border-stone-200/70 space-y-2"
                       >
-                        <div>
-                          <div className="text-sm font-bold text-espresso-900">
-                            {emp.name} ({emp.role === 'manager' ? '店長' : '店員'})
+                        <div className="flex items-center justify-between gap-2">
+                          <div>
+                            <div className="text-sm font-bold text-espresso-900">
+                              {emp.name} ({emp.role === 'manager' ? '店長' : '店員'})
+                            </div>
+                            <div className="text-xs text-espresso-500">{emp.title}</div>
                           </div>
-                          <div className="text-xs text-espresso-500">{emp.title}</div>
+                          <div className="flex items-center gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setPinDraftEmp({ id: emp.id, name: emp.name, pin: '' })
+                              }
+                              className="min-h-[34px] px-2.5 rounded-xl bg-white border border-stone-200 text-xs font-bold cursor-pointer"
+                            >
+                              改 PIN
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setEditingEmpPattern(emp)}
+                              className="min-h-[34px] px-2.5 rounded-xl bg-white border border-stone-200 text-xs font-bold cursor-pointer"
+                            >
+                              重設圖形
+                            </button>
+                          </div>
                         </div>
-                        <button
-                          type="button"
-                          onClick={() => setEditingEmpPattern(emp)}
-                          className="min-h-[36px] px-3 rounded-xl bg-white border border-stone-200 text-xs font-bold cursor-pointer"
-                        >
-                          重設圖形鎖
-                        </button>
+                        <input
+                          type="text"
+                          value={emp.lineUserId || ''}
+                          onChange={(e) =>
+                            updateEmployeeDetails(emp.id, { lineUserId: e.target.value.trim() })
+                          }
+                          placeholder={`LINE User ID（推播代碼：${emp.lineBindCode || emp.id}）`}
+                          className="w-full min-h-[36px] px-3 rounded-xl bg-white border border-stone-200 text-[11px] font-mono"
+                        />
                       </div>
                     ))}
                   </section>
@@ -1078,6 +1189,54 @@ export default function SettingPage() {
                 setEditingEmpPattern(null);
               }}
             />
+          </div>
+        </div>
+      )}
+
+      {/* Employee PIN Modal */}
+      {pinDraftEmp && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-espresso-900/45 backdrop-blur-sm"
+          role="dialog"
+          aria-modal="true"
+        >
+          <div className="w-full max-w-sm rounded-4xl bg-white p-6 shadow-glass border border-stone-200 space-y-4">
+            <div className="flex items-center justify-between">
+              <h3 className="text-base font-bold text-espresso-900">
+                設定「{pinDraftEmp.name}」的 PIN 碼
+              </h3>
+              <button
+                type="button"
+                onClick={() => setPinDraftEmp(null)}
+                className="w-9 h-9 rounded-full bg-cream-100 flex items-center justify-center cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <NumericInput
+              label="新 PIN 碼（至少 4 碼）"
+              value={pinDraftEmp.pin}
+              onChangeValue={(v) => setPinDraftEmp((p) => (p ? { ...p, pin: v } : p))}
+              maskInput
+              maxLength={8}
+            />
+            <button
+              type="button"
+              onClick={() => {
+                if (pinDraftEmp.pin.length < 4) {
+                  showToast('PIN 碼至少需要 4 碼數字');
+                  return;
+                }
+                updateEmployeeDetails(pinDraftEmp.id, {
+                  pinHash: hashPattern(pinDraftEmp.pin),
+                });
+                showToast(`已更新「${pinDraftEmp.name}」PIN 碼`);
+                setPinDraftEmp(null);
+              }}
+              className="w-full min-h-[44px] rounded-2xl bg-espresso-900 text-white text-sm font-bold cursor-pointer"
+            >
+              儲存 PIN 碼
+            </button>
           </div>
         </div>
       )}

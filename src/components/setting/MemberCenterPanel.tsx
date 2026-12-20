@@ -4,6 +4,7 @@ import React, { useState } from 'react';
 import Link from 'next/link';
 import { Award, Plus, Minus, UserPlus, ExternalLink } from 'lucide-react';
 import { usePos } from '@/lib/store';
+import { NumericInput } from '@/components/common/VirtualNumericKeypad';
 import type { Employee, Member } from '@/types/pos';
 
 interface MemberCenterPanelProps {
@@ -50,39 +51,33 @@ export function MemberCenterPanel({ manager, onNotify }: MemberCenterPanelProps)
 
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
           <div className="rounded-2xl bg-cream-50 p-4 border border-stone-200/70">
-            <label className="block text-xs font-bold text-espresso-700 mb-1.5">
-              每消費多少元累積 1 點（NT$）
-            </label>
-            <input
-              type="number"
-              min={1}
+            <NumericInput
+              label="每消費多少元累積 1 點（NT$）"
               value={db.settings.pointsEarnPerAmount}
-              onChange={(e) => {
+              onChangeValue={(v) => {
                 updateSettings(
-                  { pointsEarnPerAmount: Math.max(1, Number(e.target.value) || 30) },
+                  { pointsEarnPerAmount: Math.max(1, Number(v) || 30) },
                   manager
                 );
                 onNotify('已更新會員集點門檻');
               }}
-              className="w-full min-h-[42px] px-3 rounded-xl bg-white border border-stone-200 text-sm font-bold tabular-nums"
+              prefix="NT$"
+              maxLength={4}
             />
           </div>
           <div className="rounded-2xl bg-cream-50 p-4 border border-stone-200/70">
-            <label className="block text-xs font-bold text-espresso-700 mb-1.5">
-              每 1 點可折抵現金（NT$）
-            </label>
-            <input
-              type="number"
-              min={1}
+            <NumericInput
+              label="每 1 點可折抵現金（NT$）"
               value={db.settings.pointsRedeemValue}
-              onChange={(e) => {
+              onChangeValue={(v) => {
                 updateSettings(
-                  { pointsRedeemValue: Math.max(1, Number(e.target.value) || 1) },
+                  { pointsRedeemValue: Math.max(1, Number(v) || 1) },
                   manager
                 );
                 onNotify('已更新點數折抵面額');
               }}
-              className="w-full min-h-[42px] px-3 rounded-xl bg-white border border-stone-200 text-sm font-bold tabular-nums"
+              prefix="NT$"
+              maxLength={3}
             />
           </div>
         </div>
@@ -151,13 +146,11 @@ export function MemberCenterPanel({ manager, onNotify }: MemberCenterPanelProps)
               手動建立新會員
             </h3>
             <div className="grid grid-cols-2 gap-2">
-              <input
-                type="tel"
-                required
+              <NumericInput
                 value={newMember.phone}
-                onChange={(e) => setNewMember((p) => ({ ...p, phone: e.target.value }))}
+                onChangeValue={(v) => setNewMember((p) => ({ ...p, phone: v }))}
                 placeholder="手機號碼"
-                className="min-h-[42px] px-3 rounded-2xl bg-cream-50 border border-stone-200 text-xs tabular-nums"
+                maxLength={10}
               />
               <input
                 type="text"
@@ -165,7 +158,7 @@ export function MemberCenterPanel({ manager, onNotify }: MemberCenterPanelProps)
                 value={newMember.name}
                 onChange={(e) => setNewMember((p) => ({ ...p, name: e.target.value }))}
                 placeholder="會員姓名"
-                className="min-h-[42px] px-3 rounded-2xl bg-cream-50 border border-stone-200 text-xs"
+                className="min-h-[46px] px-3 rounded-2xl bg-cream-50 border border-stone-200 text-xs"
               />
             </div>
             <button
@@ -207,20 +200,18 @@ export function MemberCenterPanel({ manager, onNotify }: MemberCenterPanelProps)
               <div className="rounded-2xl bg-cream-50 p-4 border border-stone-200/70 space-y-3">
                 <div className="text-xs font-bold text-espresso-800">手動補點 / 扣點調整</div>
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-                  <input
-                    type="number"
-                    min={1}
+                  <NumericInput
                     value={pointsDelta}
-                    onChange={(e) => setPointsDelta(Math.max(1, Number(e.target.value) || 1))}
-                    aria-label="點數變動數量"
-                    className="min-h-[40px] px-3 rounded-xl bg-white border border-stone-200 text-xs font-bold tabular-nums"
+                    onChangeValue={(v) => setPointsDelta(Math.max(1, Number(v) || 1))}
+                    title="點數變動數量"
+                    maxLength={5}
                   />
                   <input
                     type="text"
                     value={pointsReason}
                     onChange={(e) => setPointsReason(e.target.value)}
                     placeholder="原因備註"
-                    className="sm:col-span-2 min-h-[40px] px-3 rounded-xl bg-white border border-stone-200 text-xs"
+                    className="sm:col-span-2 min-h-[46px] px-3 rounded-2xl bg-white border border-stone-200 text-xs"
                   />
                 </div>
                 <div className="flex gap-2">
