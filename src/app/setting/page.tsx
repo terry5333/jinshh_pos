@@ -512,7 +512,7 @@ export default function SettingPage() {
                         catch (error) { showToast(error instanceof Error ? error.message : '測試出單失敗'); }
                       }} className="rounded-xl bg-espresso-900 text-white px-3 text-xs font-bold disabled:opacity-40">測試列印</button>
                     </div>
-                    <p className="text-xs text-espresso-500">由執行 Next.js 的主機連線至印表機；需支援 RAW ESC/POS。</p>
+                    <p className="text-xs text-espresso-500">Android POS App 由平板直接連線。網頁版由 Next.js 主機連線。需支援 RAW ESC/POS。</p>
                   </div>
                   <div className="p-3.5 rounded-2xl bg-cream-50 border border-stone-200 flex items-center justify-between gap-2">
                     <div className="min-w-0">
