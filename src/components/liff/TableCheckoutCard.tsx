@@ -9,10 +9,10 @@ export function TableCheckoutCard({ order, storeId }: { order: Order; storeId: s
   const [qr, setQr] = useState('');
   useEffect(() => {
     let current = true;
-    void QRCode.toDataURL(tableCheckoutCode(storeId, order.tableNo), { width: 320, margin: 3 })
+    void QRCode.toDataURL(tableCheckoutCode(storeId, order.id), { width: 320, margin: 3 })
       .then((data) => { if (current) setQr(data); });
     return () => { current = false; };
-  }, [storeId, order.tableNo]);
+  }, [storeId, order.id]);
   return <section role="status" className="mb-4 rounded-3xl bg-white border border-emerald-200 p-5 text-center space-y-3">
     <p className="text-xs font-bold text-emerald-700">訂單已送出</p>
     <h2 className="text-2xl font-extrabold text-[#29241f]">請至櫃檯結帳</h2>

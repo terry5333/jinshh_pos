@@ -155,6 +155,7 @@ interface PosContextValue {
     patch: Partial<Pick<Employee, 'name' | 'title' | 'lineUserId' | 'lineDisplayName' | 'pinHash' | 'patternHash' | 'active'>>
   ) => void;
   saveShift: (shift: ShiftRecord) => void;
+  reviseDineOrder: (id: string, items: OrderItem[], discount: DiscountConfig, points: number) => Order | undefined;
   checkoutOrder: (payload: CheckoutPayload) => Promise<CheckoutResult>;
   submitLiffOrder: (payload: {
     tableNo: string;
@@ -304,6 +305,7 @@ function appendAudit(
 
 function normalizePosState(raw: Partial<PosDatabaseState>): PosDatabaseState {
   return {
+    shifts: Array.isArray(raw.shifts) ? raw.shifts : [],
     employees: Array.isArray(raw.employees) ? raw.employees : [],
     categories: Array.isArray(raw.categories) ? raw.categories : [],
     modifierTemplates: Array.isArray(raw.modifierTemplates)
@@ -709,6 +711,27 @@ export function PosProvider({ children }: { children: React.ReactNode }) {
 
   const saveShift = useCallback((shift: ShiftRecord) => {
     commitState((prev) => ({ ...prev, shifts: [shift, ...(prev.shifts ?? []).filter((s) => s.id !== shift.id)] }));
+  }, [commitState]);
+
+  const reviseDineOrder = useCallback((id: string, items: OrderItem[], discount: DiscountConfig, points: number) => {
+    const next = commitState((prev) => {
+      const order = prev.orders.find((o) => o.id === id);
+      if (!order || order.type !== 'dine-in' || order.paid !== false || order.status === 'voided' || !items.length) return prev;
+      const totals = calculateOrderTotals(items, discount, points, prev.settings.pointsEarnPerAmount, prev.settings.pointsRedeemValue);
+      const quantities = new Map<string, number>();
+      for (const item of order.items) quantities.set(item.productId, (quantities.get(item.productId) ?? 0) + item.quantity);
+      for (const item of items) quantities.set(item.productId, (quantities.get(item.productId) ?? 0) - item.quantity);
+      const productPoints = items.reduce((sum, item) => sum + (item.redeemWithPoints ?? 0), 0);
+      const updated = { ...order, items, discountConfig: discount, subtotal: totals.subtotal, discount: totals.discount,
+        total: totals.total, pointsUsed: productPoints + totals.pointsUsed, pointsEarned: totals.pointsEarned, updatedAt: Date.now() };
+      const delta = updated.pointsEarned - order.pointsEarned - (updated.pointsUsed - order.pointsUsed);
+      const member = prev.members.find((m) => m.id === order.memberId);
+      return { ...prev, orders: prev.orders.map((o) => o.id === id ? updated : o),
+        products: prev.products.map((p) => quantities.has(p.id) ? { ...p, stock: Math.max(0, p.stock + (quantities.get(p.id) ?? 0)) } : p),
+        members: member ? prev.members.map((m) => m.id === member.id ? { ...m, points: Math.max(0, m.points + delta), totalSpent: Math.max(0, m.totalSpent + updated.total - order.total) } : m) : prev.members,
+        pointTransactions: member && delta !== 0 ? [{ id: makeId('ptx'), memberId: member.id, delta, balanceAfter: Math.max(0, member.points + delta), reason: `調整桌單 #${order.orderNumber}`, orderNumber: order.orderNumber, createdAt: Date.now() }, ...prev.pointTransactions] : prev.pointTransactions };
+    });
+    return next.orders.find((o) => o.id === id && o.type === 'dine-in' && o.paid === false && o.status !== 'voided');
   }, [commitState]);
 
   const currentEmployee = useMemo(
@@ -2538,6 +2561,7 @@ export function PosProvider({ children }: { children: React.ReactNode }) {
     completeStoreOnboarding,
     updateEmployeeDetails,
     saveShift,
+    reviseDineOrder,
     checkoutOrder,
     submitLiffOrder,
     redeemProductWithPoints,

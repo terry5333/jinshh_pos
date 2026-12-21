@@ -92,6 +92,10 @@ export default function LiffOrderingPage() {
   const [cart, setCart] = useState<OrderItem[]>([]);
   const [cartSheetOpen, setCartSheetOpen] = useState(false);
   const [membershipChoice, setMembershipChoice] = useState(false);
+  const [dineMemberStep, setDineMemberStep] = useState<'choice' | 'phone' | 'register' | null>(null);
+  const [orderMemberPhone, setOrderMemberPhone] = useState('');
+  const [orderMemberError, setOrderMemberError] = useState('');
+  const [registrationLaunched, setRegistrationLaunched] = useState(false);
   const [pickupTime, setPickupTime] = useState('asap');
   const [needsUtensils, setNeedsUtensils] = useState(false);
   const [modProduct, setModProduct] = useState<Product | null>(null);
@@ -107,6 +111,21 @@ export default function LiffOrderingPage() {
 
   const effectiveLiffId =
     activeStore?.lineConfig.liffId?.trim() || process.env.NEXT_PUBLIC_LIFF_ID?.trim() || '';
+
+  useEffect(() => {
+    if (!registrationLaunched) return;
+    const returnToCart = () => {
+      if (document.visibilityState !== 'visible') return;
+      setRegistrationLaunched(false);
+      setDineMemberStep('phone');
+    };
+    window.addEventListener('focus', returnToCart);
+    document.addEventListener('visibilitychange', returnToCart);
+    return () => {
+      window.removeEventListener('focus', returnToCart);
+      document.removeEventListener('visibilitychange', returnToCart);
+    };
+  }, [registrationLaunched]);
 
   useEffect(() => {
     const rawParams = new URLSearchParams(window.location.search);
@@ -327,8 +346,14 @@ export default function LiffOrderingPage() {
     }
   };
 
-  const handleSubmitOrder = async () => {
+  const handleSubmitOrder = async (dineMemberMode?: 'phone' | 'guest') => {
     if (cart.length === 0 || submitting || isBrowseOnly) return;
+    const chosenMember = orderType === 'dine-in' && dineMemberMode === 'phone'
+      ? db.members.find((m) => normalizeMemberPhone(m.phone) === normalizeMemberPhone(orderMemberPhone)) : undefined;
+    if (dineMemberMode === 'phone' && !chosenMember) {
+      setOrderMemberError('找不到此電話的會員資料，請確認號碼或選擇加入會員。');
+      return;
+    }
     setSubmitting(true);
     try {
       const created = await submitLiffOrder({
@@ -337,12 +362,13 @@ export default function LiffOrderingPage() {
         items: cart,
         pickupAt: orderType === 'takeout' ? (pickupTime === 'asap' ? Date.now() : new Date(pickupTime).getTime()) : undefined,
         needsUtensils: orderType === 'takeout' ? needsUtensils : undefined,
-        memberName: registeredMember?.name || `${tableNo} 顧客`,
-        memberPhone: registeredMember?.phone,
-        lineUserId: registeredMember?.lineUserId || lineUserId || undefined,
+        memberName: (orderType === 'dine-in' ? chosenMember?.name : registeredMember?.name) || `${tableNo} 顧客`,
+        memberPhone: orderType === 'dine-in' ? chosenMember?.phone : registeredMember?.phone,
+        lineUserId: orderType === 'dine-in' ? chosenMember?.lineUserId : registeredMember?.lineUserId || lineUserId || undefined,
       });
       setCart([]);
       setMembershipChoice(false);
+      setDineMemberStep(null); setOrderMemberPhone(''); setOrderMemberError('');
       setPickupTime('asap');
       setNeedsUtensils(false);
       setCartSheetOpen(false);
@@ -683,7 +709,7 @@ export default function LiffOrderingPage() {
               window.scrollTo({ top: 0 });
             }}
             onProduct={setModProduct}
-            onCart={() => setCartSheetOpen(true)}
+            onCart={() => { setDineMemberStep(null); setOrderMemberError(''); setCartSheetOpen(true); }}
             orderNotice={
               submittedOrder?.type === 'dine-in' ? (
                 <TableCheckoutCard order={submittedOrder} storeId={activeStoreId} />
@@ -851,7 +877,32 @@ export default function LiffOrderingPage() {
                     <label className="flex items-center gap-2"><input type="checkbox" checked={needsUtensils} onChange={(e) => setNeedsUtensils(e.target.checked)} /> 需要餐具</label>
                     <p className="text-xs text-stone-600">付款方式 · 到店付款</p>
                   </div>}
-                  {!registeredMember && membershipChoice && <div className="rounded-xl bg-amber-50 p-3 space-y-2 text-sm">
+                  {orderType === 'dine-in' && dineMemberStep && <div className="rounded-xl bg-amber-50 p-3 space-y-3 text-sm">
+                    {dineMemberStep === 'choice' && <>
+                      <p className="font-bold">請問您有門市會員嗎？</p>
+                      <div className="flex flex-wrap gap-2">
+                        <button type="button" className="rounded-xl bg-[#29241f] text-white px-3 py-2" onClick={() => setDineMemberStep('phone')}>已有會員</button>
+                        <button type="button" className="rounded-xl border bg-white px-3 py-2" onClick={() => setDineMemberStep('register')}>沒有會員，加入享優惠</button>
+                        <button type="button" className="rounded-xl border bg-white px-3 py-2" onClick={() => void handleSubmitOrder('guest')}>不加入，送出訂單</button>
+                      </div>
+                    </>}
+                    {dineMemberStep === 'phone' && <>
+                      <label className="block font-bold">會員手機號碼
+                        <input type="tel" inputMode="tel" value={orderMemberPhone} onChange={(e) => { setOrderMemberPhone(e.target.value); setOrderMemberError(''); }} placeholder="輸入登記的手機號碼" className="block w-full mt-1 rounded-xl border bg-white p-3" />
+                      </label>
+                      {orderMemberError && <p role="alert" className="text-red-700">{orderMemberError}</p>}
+                      <button type="button" disabled={submitting || !orderMemberPhone.trim()} className="rounded-xl bg-[#29241f] text-white px-3 py-2 disabled:opacity-50" onClick={() => void handleSubmitOrder('phone')}>確認會員並送單</button>
+                    </>}
+                    {dineMemberStep === 'register' && <>
+                      <p className="font-bold">加入 LINE 會員可享集點與門市優惠</p>
+                      <p>完成註冊後返回此點餐頁，輸入會員電話即可送單。購物車會保留在此頁。</p>
+                      {effectiveLiffId ? <a href={`https://liff.line.me/${encodeURIComponent(effectiveLiffId)}?${new URLSearchParams({ storeId: activeStoreId, tab: 'member' })}`} onClick={() => setRegistrationLaunched(true)} target="_blank" rel="noopener noreferrer" className="inline-block rounded-xl bg-[#06C755] text-white px-3 py-2 font-bold">前往 LINE 註冊</a> : <p className="text-red-700">門市尚未設定 LINE 會員入口，請洽櫃檯。</p>}
+                      <button type="button" className="rounded-xl border bg-white px-3 py-2" onClick={() => setDineMemberStep('phone')}>已完成註冊，輸入電話</button>
+                      <button type="button" className="rounded-xl border bg-white px-3 py-2" onClick={() => void handleSubmitOrder('guest')}>略過送單</button>
+                    </>}
+                    <button type="button" className="text-xs underline" onClick={() => { setDineMemberStep(null); setOrderMemberError(''); }}>返回確認餐點</button>
+                  </div>}
+                  {orderType !== 'dine-in' && !registeredMember && membershipChoice && <div className="rounded-xl bg-amber-50 p-3 space-y-2 text-sm">
                     <p className="font-bold">您有會員嗎？加入會員可享集點與入會優惠。</p>
                     <div className="flex flex-wrap gap-2">
                       <button type="button" className="rounded-xl border bg-white px-3 py-2" onClick={() => { setCartSheetOpen(false); setShowRegistration(true); setPageTab('order'); }}>使用／加入會員</button>
@@ -860,9 +911,10 @@ export default function LiffOrderingPage() {
                   </div>}
                   <button
                     type="button"
-                    disabled={submitting || cart.length === 0 || (!registeredMember && membershipChoice) || (orderType === 'takeout' && pickupTime !== 'asap' && (!Number.isFinite(new Date(pickupTime).getTime()) || new Date(pickupTime).getTime() < Date.now()))}
+                    disabled={submitting || cart.length === 0 || Boolean(dineMemberStep) || (orderType !== 'dine-in' && !registeredMember && membershipChoice) || (orderType === 'takeout' && pickupTime !== 'asap' && (!Number.isFinite(new Date(pickupTime).getTime()) || new Date(pickupTime).getTime() < Date.now()))}
                     onClick={() => {
-                      if (!registeredMember) setMembershipChoice(true);
+                      if (orderType === 'dine-in') setDineMemberStep('choice');
+                      else if (!registeredMember) setMembershipChoice(true);
                       else void handleSubmitOrder();
                     }}
                     className="w-full min-h-[52px] rounded-2xl bg-[#b9462b] hover:bg-[#a83d27] disabled:opacity-50 text-white text-sm font-bold flex items-center justify-center gap-2 transition-colors cursor-pointer"

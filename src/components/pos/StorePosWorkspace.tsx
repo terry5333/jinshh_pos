@@ -73,6 +73,7 @@ export function StorePosWorkspace() {
     deleteHeldOrder,
     updateOrderStatus,
     markOrderPaid,
+    reviseDineOrder,
     updateSettings,
     logCashDrawerOpen,
     triggerDailyReportLine,
@@ -81,6 +82,7 @@ export function StorePosWorkspace() {
 
   const [workspaceMode, setWorkspaceMode] = useState<WorkspaceMode>('tables');
   const [selectedTable, setSelectedTable] = useState<string | null>(null);
+  const [preorderId, setPreorderId] = useState<string | null>(null);
   const [orderFilter, setOrderFilter] = useState<OrderFilter>('all');
   const [activeCategoryId, setActiveCategoryId] = useState<string>('all');
   const [searchQuery, setSearchQuery] = useState('');
@@ -256,6 +258,7 @@ export function StorePosWorkspace() {
   );
 
   const resetCart = () => {
+    setPreorderId(null);
     setCartItems([]);
     setDiscountConfig({ type: 'none', value: 0 });
     setMemberPhone('');
@@ -266,6 +269,7 @@ export function StorePosWorkspace() {
   };
 
   const handleSelectTable = (name: string) => {
+    if (preorderId) resetCart();
     setPhoneMode(false);
     setOrderType('dine-in');
     setTableNo(name);
@@ -273,9 +277,27 @@ export function StorePosWorkspace() {
   };
 
   const handleSelectTakeout = () => {
+    if (preorderId) resetCart();
     setPhoneMode(false);
     setOrderType('takeout');
     setWorkspaceMode('pos');
+  };
+
+  const openPreorder = (code: { orderId?: string; tableNo?: string }) => {
+    const candidates = db.orders.filter((o) => o.type === 'dine-in' && o.paid === false && o.status !== 'voided' &&
+      (code.orderId ? o.id === code.orderId : o.tableNo === code.tableNo));
+    if (candidates.length !== 1) return false;
+    const order = candidates[0];
+    if (cartItems.length && preorderId !== order.id && !window.confirm('目前購物車有餐點，是否改為載入這筆預點單？')) return false;
+    resetCart();
+    setPreorderId(order.id);
+    setCartItems(order.items.map((item) => ({ ...item, selectedModifiers: [...item.selectedModifiers] })));
+    setDiscountConfig(order.discountConfig ?? { type: 'none', value: 0 });
+    setMemberPhone(order.memberPhone ?? '');
+    setMemberConfirmed(Boolean(order.memberId));
+    setPhoneMode(false); setOrderType('dine-in'); setTableNo(order.tableNo);
+    setSelectedTable(null); setWorkspaceMode('pos');
+    return true;
   };
 
   const handleUpdateQty = (itemId: string, delta: number) => {
@@ -350,6 +372,17 @@ export function StorePosWorkspace() {
     cashReceived?: number,
     paid = true
   ) => {
+    if (preorderId) {
+      if (!paid) return;
+      const revised = reviseDineOrder(preorderId, cartItems, discountConfig, memberConfirmed ? pointsToRedeem : 0);
+      if (!revised) { setCheckoutOpen(false); resetCart(); showToast('此筆預點單已無法結帳，請重新掃碼'); return; }
+      const phone = memberConfirmed ? matchedMember?.phone : memberPhone.trim() || undefined;
+      markOrderPaid(revised.id, paymentMethod, cashReceived, phone ? { phone, name: memberNameInput.trim() || undefined } : undefined);
+      setCheckoutOpen(false); resetCart();
+      setCompletedReceipt({ order: { ...revised, paid: true, paidAt: Date.now(), paymentMethod, cashReceived }, linePreview: null, defaultTab: 'receipt' });
+      showToast(`已完成原預點單 #${revised.orderNumber} 收款`);
+      return;
+    }
     const canApplyExistingMember = Boolean(matchedMember && memberConfirmed);
     const effectivePhone = matchedMember
       ? canApplyExistingMember
@@ -628,10 +661,7 @@ export function StorePosWorkspace() {
             </div>
           </div>
 
-          <TableScanner storeId={activeStoreId} onTable={(name) => {
-            if (!activeTables.some((t) => t.name === name)) return false;
-            setSelectedTable(name); return true;
-          }} />
+          <TableScanner storeId={activeStoreId} onOrder={openPreorder} />
           <div
             className="relative flex-1 min-h-[460px] sm:min-h-[540px] rounded-4xl bg-white/85 border border-stone-200/90 shadow-soft overflow-hidden"
             style={{
@@ -687,6 +717,8 @@ export function StorePosWorkspace() {
         <main className="flex-1 max-w-[1600px] w-full mx-auto p-3 sm:p-5 grid grid-cols-1 lg:grid-cols-12 gap-4 lg:gap-5 lg:h-[calc(100dvh-195px)]">
           {/* Left Menu Area */}
           <section aria-label="商品目錄" className="lg:col-span-8 flex flex-col min-h-0 gap-3.5">
+            {preorderId && <div className="rounded-2xl border border-red-200 bg-red-50 p-3 text-sm font-bold text-red-900 flex justify-between gap-2">已載入 {tableNo} 的預點單 #{db.orders.find((o) => o.id === preorderId)?.orderNumber} · 結帳將更新原訂單
+              <button className="underline shrink-0" onClick={() => { resetCart(); setWorkspaceMode('tables'); }}>退出預點</button></div>}
             {phoneMode && <div className="rounded-2xl bg-white border border-stone-200 p-4 space-y-2">
               <h2 className="font-bold">電話點餐</h2>
               <div className="grid grid-cols-2 gap-2">
@@ -877,6 +909,7 @@ export function StorePosWorkspace() {
           {/* Right Cart Panel */}
           <section className="lg:col-span-4 lg:h-full min-h-[460px]">
             <CartPanel
+              preorder={Boolean(preorderId)}
               items={cartItems}
               orderType={orderType}
               tableNo={tableNo}
@@ -1198,6 +1231,7 @@ export function StorePosWorkspace() {
         }} />}
       <CheckoutModal
         open={checkoutOpen}
+        preorder={Boolean(preorderId)}
         phoneOrder={phoneMode}
         total={total}
         memberPhone={memberPhone}

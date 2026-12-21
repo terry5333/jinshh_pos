@@ -26,6 +26,7 @@ import type {
 } from '@/types/pos';
 
 interface CartPanelProps {
+  preorder?: boolean;
   items: OrderItem[];
   orderType: OrderType;
   tableNo: string;
@@ -51,6 +52,7 @@ interface CartPanelProps {
 }
 
 export function CartPanel({
+  preorder = false,
   items,
   orderType,
   tableNo,
@@ -131,7 +133,7 @@ export function CartPanel({
           </div>
         </div>
 
-        <button
+        {!preorder && <button
           type="button"
           onClick={onOpenHeldDrawer}
           className="relative min-h-[42px] px-3.5 rounded-2xl bg-white border border-stone-200 text-xs font-bold text-espresso-800 hover:bg-cream-100 flex items-center gap-1.5 cursor-pointer shrink-0"
@@ -143,7 +145,7 @@ export function CartPanel({
               {heldCount}
             </span>
           )}
-        </button>
+        </button>}
       </div>
 
       {/* Cart Items List */}
@@ -582,7 +584,7 @@ export function CartPanel({
           </form>
         ) : (
           <div className="flex items-center gap-2">
-            {items.length > 0 && (
+            {items.length > 0 && !preorder && (
               <>
                 <button
                   type="button"
@@ -610,7 +612,7 @@ export function CartPanel({
             >
               <CreditCard className="w-5 h-5" />
               <span>
-                {db.settings.checkoutTiming === 'pay_after' ? '送出至廚房 (餐後結)' : '前往結帳'}
+                {preorder ? '結帳原預點單' : db.settings.checkoutTiming === 'pay_after' ? '送出至廚房 (餐後結)' : '前往結帳'}
               </span>
             </button>
           </div>

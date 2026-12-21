@@ -8,6 +8,7 @@ import type { PaymentMethod } from '@/types/pos';
 
 interface CheckoutModalProps {
   open: boolean;
+  preorder?: boolean;
   phoneOrder?: boolean;
   total: number;
   memberPhone: string;
@@ -30,6 +31,7 @@ const CASH_PRESETS = [100, 500, 1000, 2000];
 
 export function CheckoutModal({
   open,
+  preorder = false,
   phoneOrder = false,
   total,
   memberPhone,
@@ -79,7 +81,7 @@ export function CheckoutModal({
 
   const cashReceivedNum = Number(cashInput) || 0;
   const changeDue = Math.max(0, cashReceivedNum - total);
-  const isPayAfter = phoneOrder || db.settings.checkoutTiming === 'pay_after';
+  const isPayAfter = !preorder && (phoneOrder || db.settings.checkoutTiming === 'pay_after');
   const cashInsufficient = !isPayAfter && paymentMethod === 'cash' && cashReceivedNum < total;
 
   const handleSubmit = async (paidOverride?: boolean) => {
@@ -108,10 +110,10 @@ export function CheckoutModal({
         <div className="px-6 py-5 bg-cream-100 border-b border-stone-200/70 flex items-center justify-between">
           <div>
             <h2 id="checkout-modal-title" className="text-xl font-bold text-espresso-900">
-              {isPayAfter ? '確認出單（餐後結帳）' : '結帳收款'}
+              {preorder ? '預點單結帳' : isPayAfter ? '確認出單（餐後結帳）' : '結帳收款'}
             </h2>
             <p className="text-xs text-espresso-500 mt-0.5">
-              出單後將即時同步至廚房 KDS 並觸發 LINE 電子收據
+              {preorder ? '收款將更新原訂單。' : '出單後將即時同步至廚房 KDS 並觸發 LINE 電子收據'}
             </p>
           </div>
           <button

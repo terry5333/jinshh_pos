@@ -6,17 +6,18 @@ import { readTableCheckoutCode } from '@/lib/tableCheckout';
 type Detector = { detect: (source: HTMLVideoElement) => Promise<{ rawValue: string }[]> };
 type DetectorWindow = Window & { BarcodeDetector?: new (options: { formats: string[] }) => Detector };
 
-export function TableScanner({ storeId, onTable }: { storeId: string; onTable: (table: string) => boolean }) {
+type CheckoutCode = NonNullable<ReturnType<typeof readTableCheckoutCode>>;
+export function TableScanner({ storeId, onOrder }: { storeId: string; onOrder: (code: CheckoutCode) => boolean }) {
   const [value, setValue] = useState('');
   const [error, setError] = useState('');
   const [camera, setCamera] = useState(false);
   const video = useRef<HTMLVideoElement>(null);
-  const callback = useRef(onTable);
-  useEffect(() => { callback.current = onTable; }, [onTable]);
+  const callback = useRef(onOrder);
+  useEffect(() => { callback.current = onOrder; }, [onOrder]);
   const accept = (code: string) => {
-    const table = readTableCheckoutCode(code, storeId);
-    if (table && callback.current(table)) { setValue(''); setError(''); setCamera(false); return true; }
-    setError('無法找到此門市的桌位，請確認結帳碼。');
+    const order = readTableCheckoutCode(code, storeId);
+    if (order && callback.current(order)) { setValue(''); setError(''); setCamera(false); return true; }
+    setError('無法開啟此筆待結帳訂單，請確認結帳碼。');
     return false;
   };
   useEffect(() => {
@@ -39,9 +40,9 @@ export function TableScanner({ storeId, onTable }: { storeId: string; onTable: (
           try {
             const codes = await detector.detect(video.current);
             if (codes.length) {
-              const table = readTableCheckoutCode(codes[0].rawValue, storeId);
-              if (table && callback.current(table)) { setCamera(false); setError(''); return; }
-              setError('無法找到此門市的桌位，請確認結帳碼。');
+              const order = readTableCheckoutCode(codes[0].rawValue, storeId);
+              if (order && callback.current(order)) { setCamera(false); setError(''); return; }
+              setError('無法開啟此筆待結帳訂單，請確認結帳碼。');
             }
           } catch { /* Wait for the next video frame. */ }
           if (!stopped) timer = window.setTimeout(() => void scan(), 400);
