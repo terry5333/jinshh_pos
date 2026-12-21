@@ -25,6 +25,8 @@ import {
 import { usePos } from '@/lib/store';
 import { ModifierModal } from '@/components/pos/ModifierModal';
 import { LiffMenu } from '@/components/liff/LiffMenu';
+import { TableCheckoutCard } from '@/components/liff/TableCheckoutCard';
+import { normalizeMemberPhone } from '@/lib/memberPhone';
 import styles from '@/components/liff/liff.module.css';
 import { NumericInput } from '@/components/common/VirtualNumericKeypad';
 import { QrCodeCard } from '@/components/common/QrCodeCard';
@@ -89,6 +91,9 @@ export default function LiffOrderingPage() {
   // Ordering & Member Modals
   const [cart, setCart] = useState<OrderItem[]>([]);
   const [cartSheetOpen, setCartSheetOpen] = useState(false);
+  const [membershipChoice, setMembershipChoice] = useState(false);
+  const [pickupTime, setPickupTime] = useState('asap');
+  const [needsUtensils, setNeedsUtensils] = useState(false);
   const [modProduct, setModProduct] = useState<Product | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [submittedOrder, setSubmittedOrder] = useState<Order | null>(null);
@@ -254,9 +259,13 @@ export default function LiffOrderingPage() {
 
   const handleRegisterMember = async (e: React.FormEvent) => {
     e.preventDefault();
-    const cleanedPhone = regPhone.trim();
+    const cleanedPhone = normalizeMemberPhone(regPhone);
     if (!cleanedPhone || cleanedPhone.length < 8) {
       setRegError('請輸入正確的手機號碼（至少 8 碼）');
+      return;
+    }
+    if (db.members.some((member) => normalizeMemberPhone(member.phone) === cleanedPhone)) {
+      setRegError('此手機號碼已建立會員資料，請使用既有會員或洽門市。');
       return;
     }
     setRegSubmitting(true);
@@ -320,20 +329,25 @@ export default function LiffOrderingPage() {
 
   const handleSubmitOrder = async () => {
     if (cart.length === 0 || submitting || isBrowseOnly) return;
-    if (!registeredMember && !isTableQrMode) return;
     setSubmitting(true);
     try {
       const created = await submitLiffOrder({
         type: orderType,
         tableNo: orderType === 'dine-in' ? tableNo : '外帶自取',
         items: cart,
+        pickupAt: orderType === 'takeout' ? (pickupTime === 'asap' ? Date.now() : new Date(pickupTime).getTime()) : undefined,
+        needsUtensils: orderType === 'takeout' ? needsUtensils : undefined,
         memberName: registeredMember?.name || `${tableNo} 顧客`,
         memberPhone: registeredMember?.phone,
         lineUserId: registeredMember?.lineUserId || lineUserId || undefined,
       });
       setCart([]);
+      setMembershipChoice(false);
+      setPickupTime('asap');
+      setNeedsUtensils(false);
       setCartSheetOpen(false);
       setSubmittedOrder(created);
+      window.scrollTo({ top: 0, behavior: 'smooth' });
     } finally {
       setSubmitting(false);
     }
@@ -617,6 +631,7 @@ export default function LiffOrderingPage() {
                   setJustBoundDone(false);
                   setShowRegistration(false);
                   setPageTab('order');
+                  if (cart.length > 0) { setMembershipChoice(false); setCartSheetOpen(true); }
                 }}
                 className="min-h-[48px] rounded-2xl bg-[#b9462b] hover:bg-[#a83d27] text-white text-sm font-bold transition-colors cursor-pointer"
               >
@@ -670,7 +685,9 @@ export default function LiffOrderingPage() {
             onProduct={setModProduct}
             onCart={() => setCartSheetOpen(true)}
             orderNotice={
-              submittedOrder ? (
+              submittedOrder?.type === 'dine-in' ? (
+                <TableCheckoutCard order={submittedOrder} storeId={activeStoreId} />
+              ) : submittedOrder ? (
                 <div
                   role="status"
                   className={`mb-4 rounded-2xl border p-4 flex items-start gap-3 ${
@@ -821,26 +838,38 @@ export default function LiffOrderingPage() {
                       ? '提醒：門市採先結帳模式，送出訂單後請至櫃檯完成結帳，系統同時會發送 LINE 通知。'
                       : '提醒：送出後廚房即開始製作，系統會發送 LINE 訂單成立通知，離席前至櫃檯結帳即可。'}
                   </div>
+                  {orderType === 'takeout' && <div className="space-y-2 text-sm">
+                    <label className="block font-bold">取餐時間
+                      <select value={pickupTime === 'asap' ? 'asap' : 'scheduled'} onChange={(e) => {
+                        if (e.target.value === 'asap') setPickupTime('asap');
+                        else { const d = new Date(Date.now() + 30 * 60000); setPickupTime(new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 16)); }
+                      }} className="block w-full rounded-xl border p-2 mt-1">
+                        <option value="asap">盡快取餐</option><option value="scheduled">指定時間</option>
+                      </select>
+                    </label>
+                    {pickupTime !== 'asap' && <input type="datetime-local" value={pickupTime} onChange={(e) => setPickupTime(e.target.value || 'asap')} className="w-full rounded-xl border p-2" />}
+                    <label className="flex items-center gap-2"><input type="checkbox" checked={needsUtensils} onChange={(e) => setNeedsUtensils(e.target.checked)} /> 需要餐具</label>
+                    <p className="text-xs text-stone-600">付款方式 · 到店付款</p>
+                  </div>}
+                  {!registeredMember && membershipChoice && <div className="rounded-xl bg-amber-50 p-3 space-y-2 text-sm">
+                    <p className="font-bold">您有會員嗎？加入會員可享集點與入會優惠。</p>
+                    <div className="flex flex-wrap gap-2">
+                      <button type="button" className="rounded-xl border bg-white px-3 py-2" onClick={() => { setCartSheetOpen(false); setShowRegistration(true); setPageTab('order'); }}>使用／加入會員</button>
+                      <button type="button" className="rounded-xl bg-[#29241f] text-white px-3 py-2" onClick={() => void handleSubmitOrder()}>略過並送出</button>
+                    </div>
+                  </div>}
                   <button
                     type="button"
-                    disabled={submitting || cart.length === 0}
+                    disabled={submitting || cart.length === 0 || (!registeredMember && membershipChoice) || (orderType === 'takeout' && pickupTime !== 'asap' && (!Number.isFinite(new Date(pickupTime).getTime()) || new Date(pickupTime).getTime() < Date.now()))}
                     onClick={() => {
-                      if (!registeredMember && !isTableQrMode) {
-                        setCartSheetOpen(false);
-                        setShowRegistration(true);
-                        setPageTab('order');
-                        window.scrollTo({ top: 0 });
-                      } else {
-                        void handleSubmitOrder();
-                      }
+                      if (!registeredMember) setMembershipChoice(true);
+                      else void handleSubmitOrder();
                     }}
                     className="w-full min-h-[52px] rounded-2xl bg-[#b9462b] hover:bg-[#a83d27] disabled:opacity-50 text-white text-sm font-bold flex items-center justify-center gap-2 transition-colors cursor-pointer"
                   >
                     <CheckCircle2 className="w-4 h-4 text-[#F5C542]" />
                     <span>
-                      {!registeredMember && !isTableQrMode
-                        ? '綁定會員後送出'
-                        : submitting
+                      {submitting
                         ? '正在傳送訂單至門市...'
                         : `送出${orderType === 'dine-in' ? `內用 (${tableNo})` : '外帶'}訂單`}
                     </span>

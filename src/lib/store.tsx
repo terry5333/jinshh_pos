@@ -33,6 +33,7 @@ import {
   INITIAL_SETTINGS,
 } from './seedData';
 import type {
+  ShiftRecord,
   AuditAction,
   AuditLog,
   BrandNewsItem,
@@ -153,6 +154,7 @@ interface PosContextValue {
     employeeId: string,
     patch: Partial<Pick<Employee, 'name' | 'title' | 'lineUserId' | 'lineDisplayName' | 'pinHash' | 'patternHash' | 'active'>>
   ) => void;
+  saveShift: (shift: ShiftRecord) => void;
   checkoutOrder: (payload: CheckoutPayload) => Promise<CheckoutResult>;
   submitLiffOrder: (payload: {
     tableNo: string;
@@ -161,6 +163,8 @@ interface PosContextValue {
     memberPhone?: string;
     memberName?: string;
     lineUserId?: string;
+    pickupAt?: number;
+    needsUtensils?: boolean;
   }) => Promise<Order>;
   redeemProductWithPoints: (payload: {
     product: Product;
@@ -702,6 +706,10 @@ export function PosProvider({ children }: { children: React.ReactNode }) {
     },
     [commitStore]
   );
+
+  const saveShift = useCallback((shift: ShiftRecord) => {
+    commitState((prev) => ({ ...prev, shifts: [shift, ...(prev.shifts ?? []).filter((s) => s.id !== shift.id)] }));
+  }, [commitState]);
 
   const currentEmployee = useMemo(
     () => db.employees.find((e) => e.id === currentEmployeeId && e.active) ?? null,
@@ -1245,6 +1253,7 @@ export function PosProvider({ children }: { children: React.ReactNode }) {
               : undefined,
           status: 'pending',
           paid: isPaid,
+          paidAt: isPaid ? now : undefined,
           staffId: actor.id,
           staffName: actor.name,
           memberId: boundMember?.id,
@@ -1347,6 +1356,8 @@ export function PosProvider({ children }: { children: React.ReactNode }) {
       memberPhone?: string;
       memberName?: string;
       lineUserId?: string;
+      pickupAt?: number;
+      needsUtensils?: boolean;
     }): Promise<Order> => {
       const now = Date.now();
       const settings = dbRef.current.settings;
@@ -1447,6 +1458,8 @@ export function PosProvider({ children }: { children: React.ReactNode }) {
           type: payload.type,
           tableNo: payload.type === 'dine-in' ? payload.tableNo : `外帶 #${seqStr}`,
           source: 'liff',
+          pickupAt: payload.pickupAt,
+          needsUtensils: payload.needsUtensils,
           items: payload.items,
           subtotal,
           discount: 0,
@@ -1674,6 +1687,7 @@ export function PosProvider({ children }: { children: React.ReactNode }) {
                 memberPhone: member?.phone || ord.memberPhone,
                 pointsEarned: earned,
                 paid: true,
+                paidAt: Date.now(),
                 paymentMethod,
                 cashReceived,
                 changeGiven:
@@ -2523,6 +2537,7 @@ export function PosProvider({ children }: { children: React.ReactNode }) {
     verifyStoreOnboardingLogin,
     completeStoreOnboarding,
     updateEmployeeDetails,
+    saveShift,
     checkoutOrder,
     submitLiffOrder,
     redeemProductWithPoints,

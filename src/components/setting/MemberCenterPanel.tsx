@@ -15,6 +15,7 @@ import {
   CheckCircle2,
 } from 'lucide-react';
 import { usePos } from '@/lib/store';
+import { normalizeMemberPhone } from '@/lib/memberPhone';
 import { NumericInput } from '@/components/common/VirtualNumericKeypad';
 import type {
   Employee,
@@ -594,7 +595,12 @@ export function MemberCenterPanel({ manager, onNotify }: MemberCenterPanelProps)
             onSubmit={(e) => {
               e.preventDefault();
               if (!newMember.phone.trim()) return;
-              const saved = upsertMember(newMember, manager);
+              const phone = normalizeMemberPhone(newMember.phone);
+              if (db.members.some((member) => normalizeMemberPhone(member.phone) === phone)) {
+                onNotify('此手機號碼已建立會員資料');
+                return;
+              }
+              const saved = upsertMember({ ...newMember, phone }, manager);
               setSelectedMemberId(saved.id);
               setNewMember({ phone: '', name: '' });
               onNotify(`已建立會員「${saved.name}」`);

@@ -90,6 +90,8 @@ export interface Order {
   source?: OrderSource;
   customerName?: string;
   customerPhone?: string;
+  pickupAt?: number;
+  needsUtensils?: boolean;
   items: OrderItem[];
   subtotal: number;
   discount: number;
@@ -103,6 +105,7 @@ export interface Order {
   changeGiven?: number;
   status: OrderStatus;
   paid?: boolean;
+  paidAt?: number;
   voidReason?: string;
   voidedBy?: string;
   voidedAt?: number;
@@ -306,7 +309,16 @@ export interface StoreLineConfig {
   richMenuSyncedAt?: number;
 }
 
+export interface ShiftRecord {
+  id: string;
+  startedAt: number;
+  endedAt?: number;
+  openingCash: number;
+  closingCash?: number;
+}
+
 export interface PosDatabaseState {
+  shifts?: ShiftRecord[];
   employees: Employee[];
   categories: Category[];
   modifierTemplates: ModifierGroup[];

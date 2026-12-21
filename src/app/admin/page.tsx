@@ -23,6 +23,7 @@ import {
 } from 'lucide-react';
 import { usePos } from '@/lib/store';
 import { FloorplanEditor } from '@/components/admin/FloorplanEditor';
+import { StoreOperationsOverview } from '@/components/admin/StoreOperationsOverview';
 import { RichMenuEditor } from '@/components/admin/RichMenuEditor';
 import { MenuManagerPanel } from '@/components/setting/MenuManagerPanel';
 import { NumericInput } from '@/components/common/VirtualNumericKeypad';
@@ -355,6 +356,7 @@ export default function SuperAdminPage() {
       )}
 
       <main className="max-w-[1600px] mx-auto px-4 sm:px-6 py-6 grid grid-cols-1 lg:grid-cols-12 gap-5">
+        <StoreOperationsOverview stores={stores} />
         {/* Left Sidebar: Store Roster */}
         <aside className="lg:col-span-3 space-y-3">
           <div className="rounded-3xl bg-white border border-stone-200/80 p-4 shadow-soft space-y-2.5">
