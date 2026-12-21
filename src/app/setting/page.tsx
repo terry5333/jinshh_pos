@@ -26,6 +26,7 @@ import { TableQrDialog } from '@/components/setting/TableQrDialog';
 import { LineFlexPreviewCard } from '@/components/line/LineFlexPreviewCard';
 import { MenuManagerPanel } from '@/components/setting/MenuManagerPanel';
 import { MemberCenterPanel } from '@/components/setting/MemberCenterPanel';
+import { StoreExperiencePanel } from '@/components/setting/StoreExperiencePanel';
 import { NumericInput } from '@/components/common/VirtualNumericKeypad';
 import { hashPattern } from '@/lib/crypto';
 import {
@@ -968,6 +969,7 @@ export default function SettingPage() {
           {/* 6. STAFF, AUDIT LOGS, STORE INFO & LINE CONSOLE */}
           {section === 'staff_store' && (
             <div className="space-y-5">
+              <StoreExperiencePanel manager={activeManager} onNotify={showToast} />
               {/* Store Info */}
               <section className="rounded-3xl bg-white border border-stone-200/80 p-5 shadow-soft space-y-3">
                 <h2 className="text-base font-bold text-espresso-900">店家基本資料與收據頁尾</h2>

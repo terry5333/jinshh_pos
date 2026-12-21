@@ -11,6 +11,7 @@ import React, {
 } from 'react';
 import { usePathname } from 'next/navigation';
 import { applyVoucher, voucherIssue } from './voucherRules';
+import { hasTodayShift } from './businessDay';
 import { hashPattern } from './crypto';
 import {
   deleteStoreTenantRemote,
@@ -167,6 +168,7 @@ interface PosContextValue {
     lineUserId?: string;
     pickupAt?: number;
     needsUtensils?: boolean;
+    takeoutAnswers?: { question: string; answer: string }[];
     voucherId?: string;
   }) => Promise<Order>;
   redeemProductWithPoints: (payload: {
@@ -1412,9 +1414,11 @@ export function PosProvider({ children }: { children: React.ReactNode }) {
       lineUserId?: string;
       pickupAt?: number;
       needsUtensils?: boolean;
+      takeoutAnswers?: { question: string; answer: string }[];
       voucherId?: string;
     }): Promise<Order> => {
       const now = Date.now();
+      if (!hasTodayShift(dbRef.current.shifts, now)) throw new Error('門市尚未完成今日開班，請稍後再點餐。');
       const settings = dbRef.current.settings;
       const member = dbRef.current.members.find((m) => m.phone === payload.memberPhone?.trim());
       const voucher = payload.voucherId ? member?.vouchers?.find((v) => v.id === payload.voucherId) : undefined;
@@ -1521,6 +1525,7 @@ export function PosProvider({ children }: { children: React.ReactNode }) {
           source: 'liff',
           pickupAt: payload.pickupAt,
           needsUtensils: payload.needsUtensils,
+          takeoutAnswers: payload.takeoutAnswers,
           items: orderItems,
           subtotal,
           discount,

@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import {
   Search,
@@ -24,7 +24,6 @@ import {
   Smartphone,
 } from 'lucide-react';
 import { usePos, calculateOrderTotals } from '@/lib/store';
-import { TopNav } from '@/components/common/TopNav';
 import { PosRail } from '@/components/pos/PosRail';
 import { FoodIllustration } from '@/components/liff/FoodIllustration';
 import styles from '@/components/pos/pos-workspace.module.css';
@@ -44,6 +43,7 @@ import { printToIp } from '@/services/ipPrinter';
 import { applyVoucher, voucherIssue } from '@/lib/voucherRules';
 import { normalizeMemberPhone } from '@/lib/memberPhone';
 import { isUnpaidDineOrder } from '@/lib/tableCheckout';
+import { businessDate, hasTodayShift } from '@/lib/businessDay';
 import { triggerCashDrawerPulse } from '@/services/hardwareService';
 import type {
   DiscountConfig,
@@ -87,10 +87,15 @@ export function StorePosWorkspace() {
   } = usePos();
 
   const [workspaceMode, setWorkspaceMode] = useState<WorkspaceMode>('tables');
+  const [clockNow, setClockNow] = useState(() => Date.now());
+  useEffect(() => { const timer = window.setInterval(() => setClockNow(Date.now()), 30000); return () => window.clearInterval(timer); }, []);
+  const shiftReady = hasTodayShift(db.shifts, clockNow);
   const [focusedTable, setFocusedTable] = useState<string | null>(null);
   const [selectedTable, setSelectedTable] = useState<string | null>(null);
   const [preorderId, setPreorderId] = useState<string | null>(null);
   const [orderFilter, setOrderFilter] = useState<OrderFilter>('all');
+  const [selectedOrderId, setSelectedOrderId] = useState<string>();
+  const [orderSearch, setOrderSearch] = useState('');
   const [activeCategoryId, setActiveCategoryId] = useState<string>('all');
   const [searchQuery, setSearchQuery] = useState('');
   const [showShiftModal, setShowShiftModal] = useState(false);
@@ -232,6 +237,8 @@ export function StorePosWorkspace() {
       return true;
     });
   }, [db.orders, orderFilter]);
+  const visibleOrders = filteredOrdersList.filter((o) => !orderSearch.trim() || `${o.orderNumber} ${o.tableNo}`.toLowerCase().includes(orderSearch.trim().toLowerCase()));
+  const selectedOrder = visibleOrders.find((o) => o.id === selectedOrderId) ?? visibleOrders[0];
 
   const matchedMember = useMemo(
     () => memberPhone ? db.members.find((member) => normalizeMemberPhone(member.phone) === normalizeMemberPhone(memberPhone)) : undefined,
@@ -430,7 +437,8 @@ export function StorePosWorkspace() {
     cashReceived?: number,
     paid = true
   ) => {
-    if (appliedVoucherId) {
+    if (!hasTodayShift(db.shifts)) { setCheckoutOpen(false); setWorkspaceMode('shifts'); showToast('請先完成今日開班'); return; }
+    if (db.settings.membershipEnabled !== false && appliedVoucherId) {
       const voucher = memberConfirmed ? matchedMember?.vouchers?.find((v) => v.id === appliedVoucherId) : undefined;
       const issue = voucher ? voucherIssue(voucher, cartItems, db.products) : '請重新確認會員及優惠券';
       if (issue) { setCheckoutOpen(false); showToast(issue); return; }
@@ -439,7 +447,7 @@ export function StorePosWorkspace() {
       if (!paid) return;
       const revised = reviseDineOrder(preorderId, cartItems, discountConfig, memberConfirmed ? pointsToRedeem : 0);
       if (!revised) { setCheckoutOpen(false); resetCart(); showToast('此筆預點單已無法結帳，請重新掃碼'); return; }
-      const phone = memberConfirmed ? matchedMember?.phone : memberPhone.trim() || undefined;
+      const phone = db.settings.membershipEnabled === false ? undefined : memberConfirmed ? matchedMember?.phone : memberPhone.trim() || undefined;
       markOrderPaid(revised.id, paymentMethod, cashReceived, phone ? { phone, name: memberNameInput.trim() || undefined, voucherId: appliedVoucherId } : undefined);
       if (revised.status === 'pending') {
         updateOrderStatus(revised.id, 'preparing');
@@ -450,8 +458,8 @@ export function StorePosWorkspace() {
       showToast(`已完成原預點單 #${revised.orderNumber} 收款`);
       return;
     }
-    const canApplyExistingMember = Boolean(matchedMember && memberConfirmed);
-    const effectivePhone = matchedMember
+    const canApplyExistingMember = db.settings.membershipEnabled !== false && Boolean(matchedMember && memberConfirmed);
+    const effectivePhone = db.settings.membershipEnabled === false ? undefined : matchedMember
       ? canApplyExistingMember
         ? matchedMember.phone
         : undefined
@@ -555,6 +563,11 @@ export function StorePosWorkspace() {
   return (
     <div className={styles.shell}>
       <PosRail storeId={activeStoreId} storeName={db.settings.storeName} kdsEnabled={db.settings.kdsEnabled !== false} lineCount={pendingLineCount}
+        onlineAccepting={onlineAccepting} onSwitchEmployee={() => setShowShiftModal(true)} onToggleOnline={() => {
+          const nextEnabled = !onlineAccepting;
+          updateSettings({ isOpen: true, takeoutEnabled: nextEnabled }, actorForActions);
+          showToast(nextEnabled ? '已開啟 LINE 線上點餐接單' : '已暫停 LINE 線上點餐');
+        }}
         active={workspaceMode === 'tables' || workspaceMode === 'pos' ? 'tables' : workspaceMode === 'orders' ? (orderFilter === 'line' ? 'line' : 'orders') : workspaceMode}
         onTables={() => setWorkspaceMode('tables')} onHeld={() => setHeldDrawerOpen(true)}
         onOrders={() => { setOrderFilter('all'); setWorkspaceMode('orders'); }}
@@ -605,29 +618,22 @@ export function StorePosWorkspace() {
         </div>
       )}
 
-      <header className={styles.toolbar}>
+      {shiftReady && (workspaceMode === 'tables' || workspaceMode === 'pos') && <header className={styles.toolbar}>
         <nav aria-label="點餐模式" className={styles.tabs}>
           <button className={workspaceMode === 'tables' || (workspaceMode === 'pos' && orderType === 'dine-in') ? styles.tabActive : ''} onClick={() => setWorkspaceMode('tables')}>內用</button>
           <button className={workspaceMode === 'pos' && orderType === 'takeout' && !phoneMode ? styles.tabActive : ''} onClick={handleSelectTakeout}>外帶</button>
           <button className={workspaceMode === 'pos' && phoneMode ? styles.tabActive : ''} onClick={() => { handleSelectTakeout(); setPhoneMode(true); }}>電話</button>
-          <button className={workspaceMode === 'orders' && orderFilter === 'line' ? styles.tabActive : ''} onClick={() => { setOrderFilter('line'); setWorkspaceMode('orders'); }}>LINE</button>
+          <button onClick={() => { setOrderFilter('line'); setWorkspaceMode('orders'); }}>LINE</button>
         </nav>
-        <div className="flex flex-wrap items-center gap-2">
-          <Link href={`/${encodeURIComponent(activeStoreId)}/liff?tab=order`} target="_blank" rel="noopener noreferrer" className={styles.secondary}>線上點餐</Link>
-          <button className={styles.secondary} onClick={() => {
-            const nextEnabled = !onlineAccepting;
-            updateSettings({ isOpen: true, takeoutEnabled: nextEnabled }, actorForActions);
-            showToast(nextEnabled ? '已開啟 LINE 線上點餐接單' : '已暫停 LINE 線上點餐');
-          }}><Power size={16} className="inline mr-1" />{onlineAccepting ? '線上接單中' : '線上已暫停'}</button>
-          <TopNav compact className={styles.utility} onOpenShiftSwitch={() => setShowShiftModal(true)} />
-        </div>
-      </header>
+      </header>}
 
-      <IncomingOrderAlert compact orders={db.orders} onAccept={acceptOrder} onOpen={(id) => {
+      {shiftReady && <IncomingOrderAlert compact orders={db.orders} onAccept={acceptOrder} onOpen={(id) => {
         if (!openPreorder({ orderId: id })) showToast('此筆訂單目前無法載入');
-      }} />
+      }} />}
 
-      {workspaceMode === 'tables' && <main className={styles.floorLayout}>
+      {!shiftReady && workspaceMode !== 'shifts' && workspaceMode !== 'orders' && <div className="w-full"><p className="mx-auto max-w-4xl px-4 pt-5 text-sm font-bold text-amberwarm-700">請完成今日開班後使用 POS。若昨日尚未收班，請先完成收班。</p><ShiftPanel orders={db.orders} /></div>}
+
+      {shiftReady && workspaceMode === 'tables' && <main className={styles.floorLayout}>
         <aside className={styles.ticket}>
           <div className={styles.ticketHeading}><span>桌位訂單</span>{focusedTable && <button onClick={() => setFocusedTable(null)} aria-label="取消選桌">✕</button>}</div>
           <div className={styles.ticketBody}>
@@ -639,7 +645,19 @@ export function StorePosWorkspace() {
                 <p className="font-bold mt-2">NT${o.total.toLocaleString()}</p>
                 <button className={styles.secondary + ' w-full mt-2'} onClick={() => { if (!openPreorder({ orderId: o.id })) showToast('此筆訂單目前無法載入'); }}>載入 POS</button>
               </article>)}
-            </> : <div className={styles.ticketEmpty}><span>請選擇桌位</span></div>}
+            </> : <div className="space-y-3 text-sm">
+              <h2 className="font-bold text-espresso-900">桌位總覽</h2>
+              {[...new Set(activeTables.map((t) => t.seats))].sort((a, b) => a - b).map((seats) => {
+                const tables = activeTables.filter((t) => t.seats === seats);
+                return <div key={seats} className="flex justify-between text-espresso-700"><span>{seats} 人桌</span><strong>{tables.filter((t) => Boolean(tableStats.get(t.name)?.unpaid)).length} / {tables.length} 使用中</strong></div>;
+              })}
+              <div className="border-t border-stone-200 pt-3 space-y-2 text-espresso-600">
+                <p className="flex justify-between"><span>暫存內用單</span><strong>{db.heldOrders.filter((o) => o.type === 'dine-in').length} 筆</strong></p>
+                <p className="flex justify-between"><span>待接內用單</span><strong>{db.orders.filter((o) => o.type === 'dine-in' && o.status === 'pending').length} 筆</strong></p>
+                <p className="flex justify-between"><span>今日已結帳</span><strong>{db.orders.filter((o) => o.type === 'dine-in' && o.paid && o.status !== 'voided' && businessDate(o.paidAt ?? o.createdAt) === businessDate(clockNow)).length} 筆</strong></p>
+              </div>
+              <p className="text-xs text-espresso-500">選擇桌位查看訂單</p>
+            </div>}
           </div>
           <div className={styles.ticketActions}>
             <details className={styles.scannerDetails}><summary>掃描結帳碼</summary><TableScanner storeId={activeStoreId} onOrder={openPreorder} /></details>
@@ -667,7 +685,7 @@ export function StorePosWorkspace() {
       </main>}
 
       {/* MODE 2: DINE-IN & TAKEOUT COUNTER ORDERING */}
-      {workspaceMode === 'pos' && (
+      {shiftReady && workspaceMode === 'pos' && (
         <main className={styles.counterLayout + ' flex-1 w-full p-3 sm:p-4 grid grid-cols-1 lg:grid-cols-[minmax(280px,32%)_minmax(0,1fr)] gap-3 lg:h-[calc(100dvh-85px)]'}>
           {/* Left Menu Area */}
           <section aria-label="商品目錄" className={styles.counterMenu + ' lg:col-start-2 lg:row-start-1 flex flex-col min-h-0 gap-3'}>
@@ -955,8 +973,17 @@ export function StorePosWorkspace() {
             </div>
           </div>
 
-          <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
-            {filteredOrdersList.map((ord) => (
+          {!shiftReady && <p className="text-sm font-bold text-amberwarm-700">目前未開班，交易記錄僅供查看。</p>}
+          <div className="grid grid-cols-1 lg:grid-cols-[minmax(280px,1fr)_minmax(320px,0.85fr)] gap-4 items-start">
+            <section className="rounded-2xl border border-stone-200 bg-white overflow-hidden">
+              <div className="p-3 border-b border-stone-200"><input type="search" value={orderSearch} onChange={(e) => setOrderSearch(e.target.value)} placeholder="搜尋單號／桌號" className="w-full rounded-xl border border-stone-200 px-3 py-2 text-sm" /></div>
+              <div className="max-h-[65dvh] overflow-y-auto">{visibleOrders.map((o) => <button key={o.id} type="button" onClick={() => setSelectedOrderId(o.id)}
+                className={`w-full flex items-center justify-between gap-3 px-4 py-4 text-left border-b border-stone-100 ${selectedOrder?.id === o.id ? 'bg-amberwarm-50 border-l-4 border-l-amberwarm-600' : 'hover:bg-cream-50'}`}>
+                <span><strong>#{o.orderNumber}</strong><span className="block text-xs text-espresso-500">{o.type === 'dine-in' ? `內用 ${o.tableNo}` : '外帶'} · {new Date(o.createdAt).toLocaleTimeString('zh-TW', { hour: '2-digit', minute: '2-digit' })}</span></span>
+                <span className="font-bold text-amberwarm-700">NT${o.total.toLocaleString()}</span>
+              </button>)}{!visibleOrders.length && <p className="p-6 text-sm text-espresso-500">沒有符合的交易記錄</p>}</div>
+            </section>
+            {selectedOrder && [selectedOrder].map((ord) => (
               <div
                 key={ord.id}
                 className={`rounded-3xl bg-white border p-5 shadow-soft flex flex-col justify-between gap-4 ${
@@ -1019,6 +1046,7 @@ export function StorePosWorkspace() {
                   )}
                   {ord.source === 'phone' && <div className="text-sm font-semibold">取餐聯絡：{ord.customerName} · {ord.customerPhone}</div>}
                   {ord.type === 'takeout' && ord.pickupAt && <p className="text-xs font-semibold">取餐時間：{new Date(ord.pickupAt).toLocaleString('zh-TW')} · {ord.needsUtensils ? '需要餐具' : '不需餐具'}</p>}
+                  {ord.takeoutAnswers?.map((a, i) => <p key={i} className="text-xs text-espresso-600">{a.question}：{a.answer}</p>)}
 
                   <div className="rounded-2xl bg-cream-50 p-3 space-y-1.5 text-xs">
                     {ord.items.map((item) => (
@@ -1054,7 +1082,7 @@ export function StorePosWorkspace() {
                   </div>
                 </div>
 
-                <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-stone-100">
+                <fieldset disabled={!shiftReady} className="flex flex-wrap items-center gap-2 pt-2 border-t border-stone-100">
                   {ord.status === 'pending' && (
                     <button
                       type="button"
@@ -1120,7 +1148,7 @@ export function StorePosWorkspace() {
                     <Printer className="w-3.5 h-3.5" />
                     收據
                   </button>
-                </div>
+                </fieldset>
               </div>
             ))}
           </div>
@@ -1133,7 +1161,7 @@ export function StorePosWorkspace() {
       }} />}
       {workspaceMode === 'shifts' && <ShiftPanel orders={db.orders} />}
 
-      {selectedTable && <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4" role="dialog" aria-modal="true" aria-label="桌位訂單">
+      {shiftReady && selectedTable && <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4" role="dialog" aria-modal="true" aria-label="桌位訂單">
         <section className="w-full max-w-lg max-h-[85dvh] overflow-y-auto rounded-3xl bg-white p-5 space-y-3">
           <div className="flex justify-between items-center"><h2 className="text-xl font-extrabold">{selectedTable} · 桌位訂單</h2><button onClick={() => setSelectedTable(null)} className="rounded-xl border px-3 py-2">關閉</button></div>
           {db.orders.filter((o) => isUnpaidDineOrder(o) && o.tableNo === selectedTable).map((o) => <article key={o.id} className="rounded-2xl bg-stone-50 p-3 space-y-1">
@@ -1188,8 +1216,9 @@ export function StorePosWorkspace() {
         onDelete={deleteHeldOrder}
       />
 
-      {settleIds.length > 0 && <SettleOrdersDialog orders={db.orders.filter((o) => settleIds.includes(o.id) && o.paid === false)}
+      {shiftReady && settleIds.length > 0 && <SettleOrdersDialog orders={db.orders.filter((o) => settleIds.includes(o.id) && o.paid === false)}
         onClose={() => setSettleIds([])} onConfirm={(method, member) => {
+          if (!hasTodayShift(db.shifts)) { setSettleIds([]); setWorkspaceMode('shifts'); showToast('請先完成今日開班'); return; }
           const orders = db.orders.filter((o) => settleIds.includes(o.id) && o.paid === false);
           for (const order of orders) {
             markOrderPaid(order.id, method, method === 'cash' ? order.total : undefined, member);
@@ -1202,7 +1231,7 @@ export function StorePosWorkspace() {
           setSettleIds([]); showToast(`已完成 ${orders.length} 筆收款`);
         }} />}
       <CheckoutModal
-        open={checkoutOpen}
+        open={shiftReady && checkoutOpen}
         preorder={Boolean(preorderId)}
         phoneOrder={phoneMode}
         total={total}

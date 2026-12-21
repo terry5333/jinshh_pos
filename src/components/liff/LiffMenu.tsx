@@ -53,7 +53,7 @@ interface LiffMenuProps {
   storeTitle: string;
   settings: Pick<
     StoreSettings,
-    'coverImageUrl' | 'isOpen' | 'qrWelcomeNote' | 'takeoutPrepMinutes'
+    'coverImageUrl' | 'isOpen' | 'qrWelcomeNote' | 'takeoutPrepMinutes' | 'membershipEnabled' | 'storeAnnouncement'
   > & {
     checkoutTiming?: StoreSettings['checkoutTiming'];
   };
@@ -139,12 +139,12 @@ export function LiffMenu(props: LiffMenuProps) {
               <strong>{storeTitle}</strong>
             </div>
           </div>
-          <button type="button" className={styles.memberButton} onClick={onMember}>
+          {settings.membershipEnabled !== false && <button type="button" className={styles.memberButton} onClick={onMember}>
             {memberPoints === undefined ? <UserRound size={17} /> : <Gift size={17} />}
             <span>
               {memberPoints === undefined ? '會員中心' : `${memberPoints.toLocaleString()} 點`}
             </span>
-          </button>
+          </button>}
         </header>
 
         <section className={`${styles.hero} ${cover ? styles.heroPhoto : ''}`}>
@@ -174,6 +174,8 @@ export function LiffMenu(props: LiffMenuProps) {
             </p>
           </div>
         </section>
+
+        {settings.storeAnnouncement && <aside className="rounded-2xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-espresso-900 mb-3"><strong>店家公告</strong><p className="mt-1 whitespace-pre-wrap">{settings.storeAnnouncement}</p></aside>}
 
         <section className={styles.service} aria-label="取餐方式">
           {hideModeSwitcher ? (
@@ -383,10 +385,10 @@ export function LiffMenu(props: LiffMenuProps) {
                 <span>訂單{ordersCount > 0 ? ` (${ordersCount})` : ''}</span>
               </button>
             )}
-            <button type="button" onClick={onMember}>
+            {settings.membershipEnabled !== false && <button type="button" onClick={onMember}>
               <UserRound size={20} />
               會員中心
-            </button>
+            </button>}
           </nav>
         </div>
       </div>

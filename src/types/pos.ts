@@ -93,6 +93,7 @@ export interface Order {
   customerPhone?: string;
   pickupAt?: number;
   needsUtensils?: boolean;
+  takeoutAnswers?: { question: string; answer: string }[];
   items: OrderItem[];
   subtotal: number;
   discount: number;
@@ -227,6 +228,9 @@ export interface StoreSettings {
   businessHoursText: string;
   takeoutEnabled: boolean;
   takeoutPrepMinutes: number;
+  membershipEnabled?: boolean;
+  storeAnnouncement?: string;
+  takeoutQuestions?: { id: string; label: string; options: string[]; required: boolean }[];
   qrOrderingEnabled: boolean;
   qrWelcomeNote: string;
   checkoutTiming: 'pay_first' | 'pay_after';

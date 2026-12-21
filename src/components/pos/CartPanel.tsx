@@ -272,11 +272,11 @@ export function CartPanel({
       {items.length > 0 && (
         <div className="px-4 py-3 border-t border-stone-200/70 bg-cream-50/50 space-y-2.5">
           <div className="flex items-center gap-2">
-            <button type="button" onClick={() => { if (memberPanelOpen || memberPhone) { setMemberPanelOpen(false); onMemberPhoneChange(''); } else setMemberPanelOpen(true); setCreatingMember(false); setMemberMessage(''); }}
+            {db.settings.membershipEnabled !== false && <button type="button" onClick={() => { if (memberPanelOpen || memberPhone) { setMemberPanelOpen(false); onMemberPhoneChange(''); } else setMemberPanelOpen(true); setCreatingMember(false); setMemberMessage(''); }}
               aria-expanded={memberPanelOpen || Boolean(memberPhone)}
               className="flex-1 min-h-[44px] px-3 rounded-2xl border border-amberwarm-200 bg-white text-espresso-900 text-sm font-bold flex items-center gap-2">
               <UserCheck size={17} /> {memberConfirmed && matchedMember ? matchedMember.name : '會員查詢／加入'}
-            </button>
+            </button>}
 
             <button
               type="button"
@@ -292,7 +292,7 @@ export function CartPanel({
             </button>
           </div>
 
-          {(memberPanelOpen || Boolean(memberPhone)) && <div className="rounded-2xl border border-amberwarm-200 bg-white p-3 space-y-2">
+          {db.settings.membershipEnabled !== false && (memberPanelOpen || Boolean(memberPhone)) && <div className="rounded-2xl border border-amberwarm-200 bg-white p-3 space-y-2">
             <p className="text-xs font-bold text-espresso-700">會員手機號碼</p>
             <MemberPhoneField value={memberPhone} onChange={(value) => { onMemberPhoneChange(value); setCreatingMember(false); setMemberMessage(''); }} />
             {!matchedMember && normalizeMemberPhone(memberPhone).length === 10 && /^09\d{8}$/.test(normalizeMemberPhone(memberPhone)) && <>
@@ -311,7 +311,7 @@ export function CartPanel({
           </div>}
 
           {/* Step 2: Member Name Confirmation before Redeeming / Earning */}
-          {memberPhone.trim().length > 0 && (
+          {db.settings.membershipEnabled !== false && memberPhone.trim().length > 0 && (
             matchedMember ? (
               !memberConfirmed ? (
                 <div className="rounded-2xl bg-amber-50 border border-amber-300 p-3 space-y-2">

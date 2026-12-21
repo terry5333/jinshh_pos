@@ -90,9 +90,10 @@ export function CheckoutModal({
   const handleSubmit = async (paidOverride?: boolean) => {
     const finalPaid = paidOverride ?? !isPayAfter;
     if ((finalPaid && paymentMethod === 'cash' && cashReceivedNum < total) || submitting) return;
-    if (joinMember && !/^09\d{8}$/.test(memberPhone)) { setMemberError('請輸入完整的 09 開頭手機號碼，或選擇此次略過。'); return; }
-    if (joinMember && hasExistingMember && !memberConfirmed) { setMemberError('請先核對並確認會員。'); return; }
-    if (joinMember && !hasExistingMember && !memberNameInput.trim()) { setMemberError('請填寫新會員稱呼。'); return; }
+    const useMember = db.settings.membershipEnabled !== false && joinMember;
+    if (useMember && !/^09\d{8}$/.test(memberPhone)) { setMemberError('請輸入完整的 09 開頭手機號碼，或選擇此次略過。'); return; }
+    if (useMember && hasExistingMember && !memberConfirmed) { setMemberError('請先核對並確認會員。'); return; }
+    if (useMember && !hasExistingMember && !memberNameInput.trim()) { setMemberError('請填寫新會員稱呼。'); return; }
     setMemberError('');
     setSubmitting(true);
     try {
@@ -219,7 +220,7 @@ export function CheckoutModal({
             </div>
           )}
 
-          <div className="rounded-3xl bg-cream-50 border border-stone-200/80 p-4 space-y-2.5">
+          {db.settings.membershipEnabled !== false && <div className="rounded-3xl bg-cream-50 border border-stone-200/80 p-4 space-y-2.5">
             <div className="flex items-center justify-between">
               <span className="text-xs font-bold text-espresso-800">
                 會員集點與 LINE 電子收據（選填）
@@ -266,7 +267,7 @@ export function CheckoutModal({
               )}
             </div>}
             {memberError && <p role="alert" className="text-xs font-bold text-red-700">{memberError}</p>}
-          </div>
+          </div>}
         </div>
 
         <div className="px-6 py-4 bg-cream-50 border-t border-stone-200/80 flex gap-3">

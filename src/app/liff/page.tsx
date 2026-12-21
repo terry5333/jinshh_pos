@@ -29,6 +29,7 @@ import { LiffMenu } from '@/components/liff/LiffMenu';
 import { TableCheckoutCard } from '@/components/liff/TableCheckoutCard';
 import { VoucherPicker } from '@/components/liff/VoucherPicker';
 import { normalizeMemberPhone } from '@/lib/memberPhone';
+import { hasTodayShift } from '@/lib/businessDay';
 import styles from '@/components/liff/liff.module.css';
 import { QrCodeCard } from '@/components/common/QrCodeCard';
 import type { Order, OrderItem, OrderType, Product } from '@/types/pos';
@@ -101,6 +102,9 @@ export default function LiffOrderingPage() {
   const [loadingTimedOut, setLoadingTimedOut] = useState(false);
   const [pickupTime, setPickupTime] = useState('asap');
   const [needsUtensils, setNeedsUtensils] = useState(false);
+  const [takeoutAnswers, setTakeoutAnswers] = useState<Record<string, string>>({});
+  const [clockNow, setClockNow] = useState(() => Date.now());
+  useEffect(() => { const timer = window.setInterval(() => setClockNow(Date.now()), 30000); return () => window.clearInterval(timer); }, []);
   const [modProduct, setModProduct] = useState<Product | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [submittedOrder, setSubmittedOrder] = useState<Order | null>(null);
@@ -265,16 +269,18 @@ export default function LiffOrderingPage() {
     });
   }, [db.orders, isTableQrMode, registeredMember, submittedOrder, tableNo]);
 
-  const isClosed = !db.settings.isOpen;
+  const shiftOpen = hasTodayShift(db.shifts, clockNow);
+  const isClosed = !db.settings.isOpen || !shiftOpen;
   const isOnlinePaused = isTableQrMode
     ? !db.settings.qrOrderingEnabled
     : !db.settings.takeoutEnabled;
   const isBrowseOnly = isClosed || isOnlinePaused;
-  const browseOnlyReason = isClosed
+  const browseOnlyReason = !shiftOpen ? '門市尚未完成今日開班，暫時僅供瀏覽菜單' : isClosed
     ? '目前為非營業時間，僅供瀏覽菜單'
     : '門市目前暫停線上點餐接單，僅供瀏覽菜單';
 
   const totalAmount = cart.reduce((s, i) => s + i.lineTotal, 0);
+  const missingTakeoutAnswers = orderType === 'takeout' && (db.settings.takeoutQuestions ?? []).some((q) => q.required && !takeoutAnswers[q.id]);
   const couponPreview = useMemo(() => {
     if (!selectedVoucherId) return null;
     const member = orderType === 'dine-in' || dineMemberStep === 'voucher' ? db.members.find((m) => normalizeMemberPhone(m.phone) === normalizeMemberPhone(orderMemberPhone)) : registeredMember;
@@ -356,9 +362,13 @@ export default function LiffOrderingPage() {
 
   const handleSubmitOrder = async (dineMemberMode?: 'phone' | 'guest') => {
     if (cart.length === 0 || submitting || isBrowseOnly) return;
+    const questions = db.settings.takeoutQuestions ?? [];
+    if (orderType === 'takeout' && questions.some((q) => q.required && !takeoutAnswers[q.id])) {
+      setOrderMemberError('請先回答所有必填的外帶確認問題。'); return;
+    }
     const chosenMember = dineMemberMode === 'phone'
       ? db.members.find((m) => normalizeMemberPhone(m.phone) === normalizeMemberPhone(orderMemberPhone))
-      : orderType === 'takeout' && dineMemberMode !== 'guest' ? registeredMember : undefined;
+      : orderType === 'takeout' && dineMemberMode !== 'guest' && db.settings.membershipEnabled !== false ? registeredMember : undefined;
     if (dineMemberMode === 'phone' && !chosenMember) {
       setOrderMemberError('找不到此電話的會員資料，請確認號碼或選擇加入會員。');
       return;
@@ -369,8 +379,9 @@ export default function LiffOrderingPage() {
         type: orderType,
         tableNo: orderType === 'dine-in' ? tableNo : '外帶自取',
         items: cart,
-        pickupAt: orderType === 'takeout' ? (pickupTime === 'asap' ? Date.now() : new Date(pickupTime).getTime()) : undefined,
+        pickupAt: orderType === 'takeout' ? (pickupTime === 'asap' ? Date.now() + db.settings.takeoutPrepMinutes * 60000 : new Date(pickupTime).getTime()) : undefined,
         needsUtensils: orderType === 'takeout' ? needsUtensils : undefined,
+        takeoutAnswers: orderType === 'takeout' ? questions.filter((q) => takeoutAnswers[q.id]).map((q) => ({ question: q.label, answer: takeoutAnswers[q.id] })) : undefined,
         voucherId: chosenMember ? selectedVoucherId : undefined,
         memberName: chosenMember?.name || `${tableNo} 顧客`,
         memberPhone: chosenMember?.phone,
@@ -382,6 +393,7 @@ export default function LiffOrderingPage() {
       setSelectedVoucherId(undefined);
       setPickupTime('asap');
       setNeedsUtensils(false);
+      setTakeoutAnswers({});
       setCartSheetOpen(false);
       setSubmittedOrder(created);
       window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -546,7 +558,7 @@ export default function LiffOrderingPage() {
       />}
 
       {/* 1. REGISTRATION GATE */}
-      {!justBoundDone && !registeredMember && (showRegistration || pageTab === 'member') ? (
+      {!justBoundDone && db.settings.membershipEnabled !== false && !registeredMember && (showRegistration || pageTab === 'member') ? (
         <main className="max-w-md mx-auto min-h-dvh flex flex-col bg-[#f8f5f0]">
           <button
             type="button"
@@ -695,7 +707,7 @@ export default function LiffOrderingPage() {
             </div>
           </div>
         </main>
-      ) : pageTab === 'order' || !registeredMember ? (
+      ) : pageTab === 'order' || !registeredMember || db.settings.membershipEnabled === false ? (
         /* 3. UI4 MENU + ORDERS TAB */
         <>
           <LiffMenu
@@ -772,14 +784,14 @@ export default function LiffOrderingPage() {
           {/* Slide-Up Cart Review Sheet */}
           {cartSheetOpen && !isBrowseOnly && (
             <div
-              className="fixed inset-0 z-50 flex items-end justify-center bg-black/50 backdrop-blur-xs"
+              className={orderType === 'takeout' ? 'fixed inset-0 z-50 bg-[#f8f5f0] flex justify-center' : 'fixed inset-0 z-50 flex items-end justify-center bg-black/50 backdrop-blur-xs'}
               role="dialog"
               aria-modal="true"
             >
-              <div className="w-full max-w-md rounded-t-[28px] bg-white p-5 space-y-4 max-h-[82dvh] flex flex-col shadow-2xl">
+              <div className={orderType === 'takeout' ? 'w-full max-w-lg h-full bg-white p-5 space-y-4 flex flex-col' : 'w-full max-w-md rounded-t-[28px] bg-white p-5 space-y-4 max-h-[82dvh] flex flex-col shadow-2xl'}>
                 <div className="flex items-center justify-between pb-3 border-b border-stone-100">
                   <div>
-                    <h2 className="text-base font-bold text-[#1C1815]">確認點餐明細</h2>
+                    <h2 className="text-base font-bold text-[#1C1815]">{orderType === 'takeout' ? '外帶訂單確認' : '確認點餐明細'}</h2>
                     <p className="text-xs text-[#787069]">
                       {orderType === 'dine-in' ? `內用 · ${tableNo}` : '外帶自取'} ·{' '}
                       {registeredMember ? `會員 ${registeredMember.name}` : '桌邊掃碼顧客'}
@@ -893,9 +905,14 @@ export default function LiffOrderingPage() {
                     </label>
                     {pickupTime !== 'asap' && <input type="datetime-local" value={pickupTime} onChange={(e) => setPickupTime(e.target.value || 'asap')} className="w-full rounded-xl border p-2" />}
                     <label className="flex items-center gap-2"><input type="checkbox" checked={needsUtensils} onChange={(e) => setNeedsUtensils(e.target.checked)} /> 需要餐具</label>
+                    {(db.settings.takeoutQuestions ?? []).map((q) => <label key={q.id} className="block font-bold">{q.label}{q.required ? ' *' : ''}
+                      <select value={takeoutAnswers[q.id] ?? ''} onChange={(e) => { setTakeoutAnswers((prev) => ({ ...prev, [q.id]: e.target.value })); setOrderMemberError(''); }} className="block w-full mt-1 rounded-xl border bg-white p-3 font-normal">
+                        <option value="">請選擇</option>{q.options.map((option) => <option key={option} value={option}>{option}</option>)}
+                      </select>
+                    </label>)}
                     <p className="text-xs text-stone-600">付款方式 · 到店付款</p>
                   </div>}
-                  {orderType === 'takeout' && registeredMember && Boolean(registeredMember.vouchers?.length) && <VoucherPicker vouchers={registeredMember.vouchers ?? []} items={cart} products={db.products} selected={selectedVoucherId} onSelect={setSelectedVoucherId} />}
+                  {orderType === 'takeout' && db.settings.membershipEnabled !== false && registeredMember && Boolean(registeredMember.vouchers?.length) && <VoucherPicker vouchers={registeredMember.vouchers ?? []} items={cart} products={db.products} selected={selectedVoucherId} onSelect={setSelectedVoucherId} />}
                   {orderType === 'takeout' && orderMemberError && <p role="alert" className="text-sm text-red-700">{orderMemberError}</p>}
                   {dineMemberStep && <div className="rounded-xl bg-amber-50 p-3 space-y-3 text-sm">
                     {dineMemberStep === 'choice' && <>
@@ -933,7 +950,7 @@ export default function LiffOrderingPage() {
                     </>}
                     <button type="button" className="text-xs underline" onClick={() => { setDineMemberStep(null); setOrderMemberError(''); setSelectedVoucherId(undefined); }}>返回確認餐點</button>
                   </div>}
-                  {orderType !== 'dine-in' && !registeredMember && membershipChoice && !dineMemberStep && <div className="rounded-xl bg-amber-50 p-3 space-y-2 text-sm">
+                  {db.settings.membershipEnabled !== false && orderType !== 'dine-in' && !registeredMember && membershipChoice && !dineMemberStep && <div className="rounded-xl bg-amber-50 p-3 space-y-2 text-sm">
                     <p className="font-bold">您有會員嗎？加入會員可享集點與入會優惠。</p>
                     <div className="flex flex-wrap gap-2">
                       <button type="button" className="rounded-xl border bg-white px-3 py-2" onClick={() => { setCartSheetOpen(false); setShowRegistration(true); setPageTab('order'); }}>使用／加入會員</button>
@@ -942,9 +959,10 @@ export default function LiffOrderingPage() {
                   </div>}
                   <button
                     type="button"
-                    disabled={submitting || cart.length === 0 || Boolean(dineMemberStep) || (orderType !== 'dine-in' && !registeredMember && membershipChoice) || (orderType === 'takeout' && pickupTime !== 'asap' && (!Number.isFinite(new Date(pickupTime).getTime()) || new Date(pickupTime).getTime() < Date.now()))}
+                    disabled={submitting || cart.length === 0 || missingTakeoutAnswers || Boolean(dineMemberStep) || (db.settings.membershipEnabled !== false && orderType !== 'dine-in' && !registeredMember && membershipChoice) || (orderType === 'takeout' && pickupTime !== 'asap' && (!Number.isFinite(new Date(pickupTime).getTime()) || new Date(pickupTime).getTime() < Date.now()))}
                     onClick={() => {
-                      if (orderType === 'dine-in') setDineMemberStep('choice');
+                      if (db.settings.membershipEnabled === false) void handleSubmitOrder('guest');
+                      else if (orderType === 'dine-in') setDineMemberStep('choice');
                       else if (!registeredMember) setMembershipChoice(true);
                       else void handleSubmitOrder();
                     }}
