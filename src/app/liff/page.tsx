@@ -30,7 +30,6 @@ import { TableCheckoutCard } from '@/components/liff/TableCheckoutCard';
 import { VoucherPicker } from '@/components/liff/VoucherPicker';
 import { normalizeMemberPhone } from '@/lib/memberPhone';
 import styles from '@/components/liff/liff.module.css';
-import { NumericInput } from '@/components/common/VirtualNumericKeypad';
 import { QrCodeCard } from '@/components/common/QrCodeCard';
 import type { Order, OrderItem, OrderType, Product } from '@/types/pos';
 
@@ -99,6 +98,7 @@ export default function LiffOrderingPage() {
   const [orderMemberPhone, setOrderMemberPhone] = useState('');
   const [orderMemberError, setOrderMemberError] = useState('');
   const [registrationLaunched, setRegistrationLaunched] = useState(false);
+  const [loadingTimedOut, setLoadingTimedOut] = useState(false);
   const [pickupTime, setPickupTime] = useState('asap');
   const [needsUtensils, setNeedsUtensils] = useState(false);
   const [modProduct, setModProduct] = useState<Product | null>(null);
@@ -114,6 +114,12 @@ export default function LiffOrderingPage() {
 
   const effectiveLiffId =
     activeStore?.lineConfig.liffId?.trim() || process.env.NEXT_PUBLIC_LIFF_ID?.trim() || '';
+
+  useEffect(() => {
+    if (hydrated && remoteReady) return;
+    const timer = window.setTimeout(() => setLoadingTimedOut(true), 12000);
+    return () => window.clearTimeout(timer);
+  }, [hydrated, remoteReady]);
 
   useEffect(() => {
     if (!registrationLaunched) return;
@@ -271,14 +277,14 @@ export default function LiffOrderingPage() {
   const totalAmount = cart.reduce((s, i) => s + i.lineTotal, 0);
   const couponPreview = useMemo(() => {
     if (!selectedVoucherId) return null;
-    const member = orderType === 'dine-in' ? db.members.find((m) => normalizeMemberPhone(m.phone) === normalizeMemberPhone(orderMemberPhone)) : registeredMember;
+    const member = orderType === 'dine-in' || dineMemberStep === 'voucher' ? db.members.find((m) => normalizeMemberPhone(m.phone) === normalizeMemberPhone(orderMemberPhone)) : registeredMember;
     const voucher = member?.vouchers?.find((v) => v.id === selectedVoucherId);
     if (!voucher) return null;
     try {
       const result = applyVoucher(voucher, cart, db.products);
       return { total: calculateOrderTotals(result.items, result.discount, 0).total, gift: result.items.find((i) => i.voucherId)?.productName };
     } catch { return null; }
-  }, [selectedVoucherId, orderType, db.members, db.products, orderMemberPhone, registeredMember, cart]);
+  }, [selectedVoucherId, orderType, dineMemberStep, db.members, db.products, orderMemberPhone, registeredMember, cart]);
   const totalQty = cart.reduce((s, i) => s + i.quantity, 0);
 
   const productQtyInCart = useMemo(() => {
@@ -292,8 +298,8 @@ export default function LiffOrderingPage() {
   const handleRegisterMember = async (e: React.FormEvent) => {
     e.preventDefault();
     const cleanedPhone = normalizeMemberPhone(regPhone);
-    if (!cleanedPhone || cleanedPhone.length < 8) {
-      setRegError('請輸入正確的手機號碼（至少 8 碼）');
+    if (!/^09\d{8}$/.test(cleanedPhone)) {
+      setRegError('請輸入 09 開頭的 10 碼手機號碼');
       return;
     }
     if (db.members.some((member) => normalizeMemberPhone(member.phone) === cleanedPhone)) {
@@ -310,6 +316,8 @@ export default function LiffOrderingPage() {
       name: finalName,
       lineUserId: effectiveUid,
     });
+    setRegSubmitting(false);
+    setJustBoundDone(true);
 
     let switchedOk = false;
     let diagnosticMsg: string | undefined;
@@ -344,25 +352,13 @@ export default function LiffOrderingPage() {
       switchedRichMenu: switchedOk,
       message: diagnosticMsg,
     });
-    setRegSubmitting(false);
-    setJustBoundDone(true);
-
-    const liff = (window as LiffWindow).liff;
-    if (switchedOk && liff?.isInClient?.()) {
-      window.setTimeout(() => {
-        try {
-          liff.closeWindow();
-        } catch {
-          // ignore if outside LIFF webview
-        }
-      }, 1500);
-    }
   };
 
   const handleSubmitOrder = async (dineMemberMode?: 'phone' | 'guest') => {
     if (cart.length === 0 || submitting || isBrowseOnly) return;
-    const chosenMember = orderType === 'dine-in' && dineMemberMode === 'phone'
-      ? db.members.find((m) => normalizeMemberPhone(m.phone) === normalizeMemberPhone(orderMemberPhone)) : undefined;
+    const chosenMember = dineMemberMode === 'phone'
+      ? db.members.find((m) => normalizeMemberPhone(m.phone) === normalizeMemberPhone(orderMemberPhone))
+      : orderType === 'takeout' && dineMemberMode !== 'guest' ? registeredMember : undefined;
     if (dineMemberMode === 'phone' && !chosenMember) {
       setOrderMemberError('找不到此電話的會員資料，請確認號碼或選擇加入會員。');
       return;
@@ -375,10 +371,10 @@ export default function LiffOrderingPage() {
         items: cart,
         pickupAt: orderType === 'takeout' ? (pickupTime === 'asap' ? Date.now() : new Date(pickupTime).getTime()) : undefined,
         needsUtensils: orderType === 'takeout' ? needsUtensils : undefined,
-        voucherId: orderType === 'dine-in' && !chosenMember ? undefined : selectedVoucherId,
-        memberName: (orderType === 'dine-in' ? chosenMember?.name : registeredMember?.name) || `${tableNo} 顧客`,
-        memberPhone: orderType === 'dine-in' ? chosenMember?.phone : registeredMember?.phone,
-        lineUserId: orderType === 'dine-in' ? chosenMember?.lineUserId : registeredMember?.lineUserId || lineUserId || undefined,
+        voucherId: chosenMember ? selectedVoucherId : undefined,
+        memberName: chosenMember?.name || `${tableNo} 顧客`,
+        memberPhone: chosenMember?.phone,
+        lineUserId: chosenMember?.lineUserId,
       });
       setCart([]);
       setMembershipChoice(false);
@@ -415,7 +411,7 @@ export default function LiffOrderingPage() {
   if (!hydrated || !remoteReady) {
     return (
       <div className="min-h-dvh flex items-center justify-center bg-[#f8f5f0] text-[#6f655d] text-sm">
-        載入 LINE 門市服務中...
+        {loadingTimedOut ? <div className="text-center space-y-3 p-5"><p>門市資料載入時間較長，請確認網路後重試。</p><button onClick={() => window.location.reload()} className="rounded-xl bg-[#29241f] text-white px-4 py-2">重新載入</button></div> : '載入 LINE 門市服務中...'}
       </div>
     );
   }
@@ -550,13 +546,14 @@ export default function LiffOrderingPage() {
       />}
 
       {/* 1. REGISTRATION GATE */}
-      {!registeredMember && (showRegistration || pageTab === 'member') ? (
+      {!justBoundDone && !registeredMember && (showRegistration || pageTab === 'member') ? (
         <main className="max-w-md mx-auto min-h-dvh flex flex-col bg-[#f8f5f0]">
           <button
             type="button"
             onClick={() => {
               setShowRegistration(false);
               setPageTab('order');
+              if (cart.length) setCartSheetOpen(true);
             }}
             className="self-start mx-5 mt-5 flex items-center gap-1 text-sm font-semibold text-[#6f655d] cursor-pointer"
           >
@@ -614,13 +611,11 @@ export default function LiffOrderingPage() {
                   />
                 </div>
 
-                <NumericInput
-                  label="手機號碼（會員條碼與集點辨識，點擊使用安全數字鍵盤）"
-                  value={regPhone}
-                  onChangeValue={setRegPhone}
-                  placeholder="09xxxxxxxx"
-                  maxLength={10}
-                />
+                <label className="block text-xs font-bold text-[#3D3630]">會員手機號碼
+                  <input type="tel" inputMode="tel" autoComplete="tel-national" value={regPhone} maxLength={10} placeholder="09xxxxxxxx" required
+                    onChange={(e) => { setRegPhone(e.target.value.replace(/\D/g, '').slice(0, 10)); setRegError(null); }}
+                    className="mt-1.5 w-full min-h-[48px] px-4 rounded-2xl bg-[#F8F6F3] border border-stone-200 text-base" />
+                </label>
 
                 {regError && (
                   <div
@@ -631,6 +626,10 @@ export default function LiffOrderingPage() {
                   </div>
                 )}
 
+                {regError?.includes('已建立會員') && <button type="button" className="rounded-xl border px-3 py-2 text-sm" onClick={() => {
+                  setShowRegistration(false); setPageTab('order'); setRegError(null);
+                  if (cart.length) { setOrderMemberPhone(regPhone); setDineMemberStep('phone'); setMembershipChoice(false); setCartSheetOpen(true); }
+                }}>使用既有會員點餐</button>}
                 <button
                   type="submit"
                   disabled={
@@ -654,7 +653,7 @@ export default function LiffOrderingPage() {
               <CheckCircle2 className="w-9 h-9" />
             </div>
             <div className="space-y-1.5">
-              <h1 className="text-xl font-bold text-[#1C1815]">LINE 會員綁定成功</h1>
+              <h1 className="text-xl font-bold text-[#1C1815]">會員資料已建立</h1>
               <p className="text-xs text-[#787069] leading-relaxed">
                 {bindDiagnostic?.switchedRichMenu
                   ? '已成功切換為「外帶點餐 ｜ 會員中心」圖文選單，現在即可開始線上點餐與累積點數。'
@@ -896,7 +895,7 @@ export default function LiffOrderingPage() {
                   </div>}
                   {orderType === 'takeout' && registeredMember && Boolean(registeredMember.vouchers?.length) && <VoucherPicker vouchers={registeredMember.vouchers ?? []} items={cart} products={db.products} selected={selectedVoucherId} onSelect={setSelectedVoucherId} />}
                   {orderType === 'takeout' && orderMemberError && <p role="alert" className="text-sm text-red-700">{orderMemberError}</p>}
-                  {orderType === 'dine-in' && dineMemberStep && <div className="rounded-xl bg-amber-50 p-3 space-y-3 text-sm">
+                  {dineMemberStep && <div className="rounded-xl bg-amber-50 p-3 space-y-3 text-sm">
                     {dineMemberStep === 'choice' && <>
                       <p className="font-bold">請問您有門市會員嗎？</p>
                       <div className="flex flex-wrap gap-2">
@@ -932,7 +931,7 @@ export default function LiffOrderingPage() {
                     </>}
                     <button type="button" className="text-xs underline" onClick={() => { setDineMemberStep(null); setOrderMemberError(''); setSelectedVoucherId(undefined); }}>返回確認餐點</button>
                   </div>}
-                  {orderType !== 'dine-in' && !registeredMember && membershipChoice && <div className="rounded-xl bg-amber-50 p-3 space-y-2 text-sm">
+                  {orderType !== 'dine-in' && !registeredMember && membershipChoice && !dineMemberStep && <div className="rounded-xl bg-amber-50 p-3 space-y-2 text-sm">
                     <p className="font-bold">您有會員嗎？加入會員可享集點與入會優惠。</p>
                     <div className="flex flex-wrap gap-2">
                       <button type="button" className="rounded-xl border bg-white px-3 py-2" onClick={() => { setCartSheetOpen(false); setShowRegistration(true); setPageTab('order'); }}>使用／加入會員</button>

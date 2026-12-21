@@ -39,6 +39,7 @@ import { IncomingOrderAlert } from '@/components/pos/IncomingOrderAlert';
 import { SettleOrdersDialog } from '@/components/pos/SettleOrdersDialog';
 import { printToIp } from '@/services/ipPrinter';
 import { applyVoucher, voucherIssue } from '@/lib/voucherRules';
+import { isUnpaidDineOrder } from '@/lib/tableCheckout';
 import { triggerCashDrawerPulse } from '@/services/hardwareService';
 import type {
   DiscountConfig,
@@ -177,13 +178,13 @@ export function StorePosWorkspace() {
   const tableStats = useMemo(() => {
     const map = new Map<string, { active: number; unpaid: number; count: number; totalAmount: number }>();
     for (const o of db.orders) {
-      if (o.status === 'voided') continue;
+      if (!isUnpaidDineOrder(o)) continue;
       const key = o.type === 'takeout' ? '__takeout__' : o.tableNo;
       const cur = map.get(key) ?? { active: 0, unpaid: 0, count: 0, totalAmount: 0 };
       const active = o.status === 'pending' || o.status === 'preparing';
       if (active) cur.active += 1;
       if (o.paid === false) cur.unpaid += 1;
-      if (active || o.paid === false) {
+      if (o.paid === false) {
         cur.count += 1;
         cur.totalAmount += o.total;
       }
@@ -208,9 +209,9 @@ export function StorePosWorkspace() {
       if (o.status === 'voided') return false;
       if (orderType === 'takeout') return o.type === 'takeout' && (o.source === 'phone') === phoneMode && o.status !== 'completed';
       return (
-        o.type === 'dine-in' &&
+        isUnpaidDineOrder(o) &&
         o.tableNo === tableNo &&
-        (o.status !== 'completed' || o.paid === false)
+        o.paid === false
       );
     });
   }, [db.orders, orderType, tableNo, phoneMode]);
@@ -330,7 +331,7 @@ export function StorePosWorkspace() {
   };
 
   const openPreorder = (code: { orderId?: string; tableNo?: string }) => {
-    const candidates = db.orders.filter((o) => o.type === 'dine-in' && o.paid === false && o.status !== 'voided' &&
+    const candidates = db.orders.filter((o) => isUnpaidDineOrder(o) &&
       (code.orderId ? o.id === code.orderId : o.tableNo === code.tableNo));
     if (candidates.length !== 1) return false;
     const order = candidates[0];
@@ -663,10 +664,11 @@ export function StorePosWorkspace() {
           </div>
 
           <div className="flex flex-wrap items-center gap-2 shrink-0">
+            <Link href={`/${encodeURIComponent(activeStoreId)}/liff?tab=order`} target="_blank" rel="noopener noreferrer" className="min-h-[44px] px-3 rounded-2xl border border-stone-300 bg-white text-xs font-bold flex items-center">開啟線上點餐</Link>
             {/* Online Order Accept Toggle */}
             <button
               type="button"
-              onClick={() => {
+                onClick={() => {
                 const nextEnabled = !onlineAccepting;
                 updateSettings(
                   { isOpen: true, takeoutEnabled: nextEnabled },
@@ -1243,7 +1245,7 @@ export function StorePosWorkspace() {
       {selectedTable && <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4" role="dialog" aria-modal="true" aria-label="桌位訂單">
         <section className="w-full max-w-lg max-h-[85dvh] overflow-y-auto rounded-3xl bg-white p-5 space-y-3">
           <div className="flex justify-between items-center"><h2 className="text-xl font-extrabold">{selectedTable} · 桌位訂單</h2><button onClick={() => setSelectedTable(null)} className="rounded-xl border px-3 py-2">關閉</button></div>
-          {db.orders.filter((o) => o.type === 'dine-in' && o.tableNo === selectedTable && o.status !== 'voided' && (o.status !== 'completed' || o.paid === false)).map((o) => <article key={o.id} className="rounded-2xl bg-stone-50 p-3 space-y-1">
+          {db.orders.filter((o) => isUnpaidDineOrder(o) && o.tableNo === selectedTable).map((o) => <article key={o.id} className="rounded-2xl bg-stone-50 p-3 space-y-1">
             <h3 className="font-bold">#{o.orderNumber} · {o.status === 'pending' ? '待接單' : o.status === 'preparing' ? '製作中' : '已完成'} · {o.paid === false ? '未付款' : '已付款'}</h3>
             {o.items.map((i) => <p key={i.id} className="text-sm">{i.productName} × {i.quantity}</p>)}
             <p className="font-bold text-right">NT${o.total}</p>
@@ -1298,7 +1300,13 @@ export function StorePosWorkspace() {
       {settleIds.length > 0 && <SettleOrdersDialog orders={db.orders.filter((o) => settleIds.includes(o.id) && o.paid === false)}
         onClose={() => setSettleIds([])} onConfirm={(method, member) => {
           const orders = db.orders.filter((o) => settleIds.includes(o.id) && o.paid === false);
-          for (const order of orders) markOrderPaid(order.id, method, method === 'cash' ? order.total : undefined, member);
+          for (const order of orders) {
+            markOrderPaid(order.id, method, method === 'cash' ? order.total : undefined, member);
+            if (order.status === 'pending') {
+              updateOrderStatus(order.id, 'preparing');
+              if (db.settings.printerIp) void printOrder({ ...order, paid: true, status: 'preparing' });
+            }
+          }
           if (method === 'cash' && db.settings.cashDrawerEnabled) void triggerCashDrawerPulse().catch(() => undefined);
           setSettleIds([]); showToast(`已完成 ${orders.length} 筆收款`);
         }} />}
