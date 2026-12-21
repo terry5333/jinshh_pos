@@ -562,7 +562,7 @@ export default function LiffOrderingPage() {
           <div className={styles.registerHero}>
             <UserPlus size={25} />
             <h1>加入 {storeTitle} 會員</h1>
-            <p>完成會員資料，即可送出訂單、累積點數並查看會員優惠。</p>
+            <p>填寫稱呼與手機即可建立會員資料。每消費 NT${db.settings.pointsEarnPerAmount} 可累積 1 點，優惠券依門市活動提供。</p>
           </div>
 
           <div className="px-4 pb-8 flex-1">
@@ -606,6 +606,7 @@ export default function LiffOrderingPage() {
                     required
                     value={regName}
                     onChange={(e) => setRegName(e.target.value)}
+                    autoComplete="name"
                     placeholder="請輸入您的稱呼"
                     className="w-full min-h-[48px] px-4 rounded-2xl bg-[#F8F6F3] border border-stone-200/90 text-sm text-[#1C1815] placeholder:text-[#9E958C] focus:outline-none focus-visible:ring-2 focus-visible:ring-[#b9462b]"
                   />
@@ -616,6 +617,7 @@ export default function LiffOrderingPage() {
                     onChange={(e) => { setRegPhone(e.target.value.replace(/\D/g, '').slice(0, 10)); setRegError(null); }}
                     className="mt-1.5 w-full min-h-[48px] px-4 rounded-2xl bg-[#F8F6F3] border border-stone-200 text-base" />
                 </label>
+                <p className="text-xs leading-relaxed text-[#78665c]">請使用日後在門市查詢會員時的手機號碼。</p>
 
                 {regError && (
                   <div
@@ -639,7 +641,7 @@ export default function LiffOrderingPage() {
                   className="w-full min-h-[52px] rounded-2xl bg-[#b9462b] hover:bg-[#a83d27] disabled:opacity-50 text-white text-sm font-bold flex items-center justify-center gap-2 shadow-sm transition-colors cursor-pointer"
                 >
                   <CheckCircle2 className="w-4 h-4 text-[#F5C542]" />
-                  <span>{regSubmitting ? '正在綁定會員...' : '確認綁定 LINE 會員'}</span>
+                  <span>{regSubmitting ? '正在建立會員...' : lineUserId ? '確認加入會員' : '建立會員資料'}</span>
                 </button>
               </form>
             </div>
@@ -677,7 +679,7 @@ export default function LiffOrderingPage() {
                 }}
                 className="min-h-[48px] rounded-2xl bg-[#b9462b] hover:bg-[#a83d27] text-white text-sm font-bold transition-colors cursor-pointer"
               >
-                立即點餐
+                {cart.length ? '返回購物車' : '立即點餐'}
               </button>
               <button
                 type="button"

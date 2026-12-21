@@ -19,6 +19,8 @@ import {
 import { calculateOrderTotals, usePos } from '@/lib/store';
 import { NumericInput } from '@/components/common/VirtualNumericKeypad';
 import { voucherIssue } from '@/lib/voucherRules';
+import { normalizeMemberPhone } from '@/lib/memberPhone';
+import { MemberPhoneField } from '@/components/pos/MemberPhoneField';
 import type {
   DiscountConfig,
   Member,
@@ -79,10 +81,14 @@ export function CartPanel({
   onOpenHeldDrawer,
   onOpenCheckout,
 }: CartPanelProps) {
-  const { db } = usePos();
+  const { db, upsertMember, currentEmployee } = usePos();
   const [showHoldPrompt, setShowHoldPrompt] = useState(false);
   const [holdLabel, setHoldLabel] = useState('');
   const [showDiscountBox, setShowDiscountBox] = useState(false);
+  const [memberPanelOpen, setMemberPanelOpen] = useState(false);
+  const [creatingMember, setCreatingMember] = useState(false);
+  const [newMemberName, setNewMemberName] = useState('');
+  const [memberMessage, setMemberMessage] = useState('');
 
   const { subtotal, discount, pointsDiscountAmount, total } = calculateOrderTotals(
     items,
@@ -266,15 +272,11 @@ export function CartPanel({
       {items.length > 0 && (
         <div className="px-4 py-3 border-t border-stone-200/70 bg-cream-50/50 space-y-2.5">
           <div className="flex items-center gap-2">
-            <div className="flex-1 min-w-0">
-              <NumericInput
-                value={memberPhone}
-                onChangeValue={onMemberPhoneChange}
-                placeholder="輸入會員手機號碼"
-                title="會員手機查詢與確認"
-                maxLength={10}
-              />
-            </div>
+            <button type="button" onClick={() => { if (memberPanelOpen || memberPhone) { setMemberPanelOpen(false); onMemberPhoneChange(''); } else setMemberPanelOpen(true); setCreatingMember(false); setMemberMessage(''); }}
+              aria-expanded={memberPanelOpen || Boolean(memberPhone)}
+              className="flex-1 min-h-[44px] px-3 rounded-2xl border border-amberwarm-200 bg-white text-espresso-900 text-sm font-bold flex items-center gap-2">
+              <UserCheck size={17} /> {memberConfirmed && matchedMember ? matchedMember.name : '會員查詢／加入'}
+            </button>
 
             <button
               type="button"
@@ -289,6 +291,24 @@ export function CartPanel({
               折扣/招待
             </button>
           </div>
+
+          {(memberPanelOpen || Boolean(memberPhone)) && <div className="rounded-2xl border border-amberwarm-200 bg-white p-3 space-y-2">
+            <p className="text-xs font-bold text-espresso-700">會員手機號碼</p>
+            <MemberPhoneField value={memberPhone} onChange={(value) => { onMemberPhoneChange(value); setCreatingMember(false); setMemberMessage(''); }} />
+            {!matchedMember && normalizeMemberPhone(memberPhone).length === 10 && /^09\d{8}$/.test(normalizeMemberPhone(memberPhone)) && <>
+              {!creatingMember ? <button type="button" className="text-sm font-bold text-amberwarm-700 underline" onClick={() => setCreatingMember(true)}>建立新會員</button> : <div className="space-y-2">
+                <label className="block text-xs font-bold">會員稱呼
+                  <input value={newMemberName} onChange={(e) => setNewMemberName(e.target.value)} placeholder="輸入顧客稱呼" className="mt-1 w-full rounded-xl border border-stone-300 p-3 text-sm" />
+                </label>
+                <button type="button" className="rounded-xl bg-espresso-900 text-white px-4 py-2 text-sm font-bold" onClick={() => {
+                  if (!newMemberName.trim()) { setMemberMessage('請填寫會員稱呼'); return; }
+                  upsertMember({ phone: normalizeMemberPhone(memberPhone), name: newMemberName.trim() }, currentEmployee ?? undefined);
+                  setCreatingMember(false); setNewMemberName(''); setMemberMessage('已建立會員，請核對稱呼後確認。');
+                }}>建立會員</button>
+              </div>}
+            </>}
+            {memberMessage && <p role="status" className="text-xs text-espresso-700">{memberMessage}</p>}
+          </div>}
 
           {/* Step 2: Member Name Confirmation before Redeeming / Earning */}
           {memberPhone.trim().length > 0 && (
@@ -418,7 +438,7 @@ export function CartPanel({
               )
             ) : (
               <div className="px-3 py-2 rounded-2xl bg-cream-100 border border-stone-200 text-[11px] text-espresso-600">
-                查無此手機號碼會員（若要註冊累積點數，可於結帳時填入顧客稱呼）
+                {memberPhone.length < 10 ? '請輸入完整手機號碼查詢' : '查無此手機號碼會員，可在上方建立新會員。'}
               </div>
             )
           )}

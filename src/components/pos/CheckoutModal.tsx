@@ -4,6 +4,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { X, Banknote, CreditCard, Smartphone, CheckCircle2 } from 'lucide-react';
 import { usePos } from '@/lib/store';
 import { NumericInput } from '@/components/common/VirtualNumericKeypad';
+import { MemberPhoneField } from '@/components/pos/MemberPhoneField';
 import type { PaymentMethod } from '@/types/pos';
 
 interface CheckoutModalProps {
@@ -62,12 +63,14 @@ export function CheckoutModal({
   const [cashInput, setCashInput] = useState<string>(String(total));
   const [submitting, setSubmitting] = useState(false);
   const [joinMember, setJoinMember] = useState(false);
+  const [memberError, setMemberError] = useState('');
 
   useEffect(() => {
     if (open) {
       setPaymentMethod(availableMethods[0]?.id ?? 'cash');
       setCashInput(String(total));
       setSubmitting(false);
+      setMemberError('');
     }
   }, [availableMethods, open, total]);
 
@@ -87,6 +90,10 @@ export function CheckoutModal({
   const handleSubmit = async (paidOverride?: boolean) => {
     const finalPaid = paidOverride ?? !isPayAfter;
     if ((finalPaid && paymentMethod === 'cash' && cashReceivedNum < total) || submitting) return;
+    if (joinMember && !/^09\d{8}$/.test(memberPhone)) { setMemberError('請輸入完整的 09 開頭手機號碼，或選擇此次略過。'); return; }
+    if (joinMember && hasExistingMember && !memberConfirmed) { setMemberError('請先核對並確認會員。'); return; }
+    if (joinMember && !hasExistingMember && !memberNameInput.trim()) { setMemberError('請填寫新會員稱呼。'); return; }
+    setMemberError('');
     setSubmitting(true);
     try {
       await onConfirmCheckout(
@@ -106,7 +113,7 @@ export function CheckoutModal({
       aria-modal="true"
       aria-labelledby="checkout-modal-title"
     >
-      <div className="w-full max-w-lg rounded-4xl bg-white shadow-glass border border-stone-200 overflow-hidden">
+      <div className="w-full max-w-lg max-h-[90dvh] overflow-y-auto rounded-4xl bg-white shadow-glass border border-stone-200">
         <div className="px-6 py-5 bg-cream-100 border-b border-stone-200/70 flex items-center justify-between">
           <div>
             <h2 id="checkout-modal-title" className="text-xl font-bold text-espresso-900">
@@ -227,13 +234,7 @@ export function CheckoutModal({
               <button type="button" onClick={() => { setJoinMember(false); onMemberPhoneChange(''); onMemberNameInputChange(''); }} className={`rounded-xl px-3 py-2 text-xs font-bold ${!joinMember ? 'bg-espresso-900 text-white' : 'bg-white border'}`}>此次略過</button>
             </div>
             {joinMember && <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-              <NumericInput
-                value={memberPhone}
-                onChangeValue={onMemberPhoneChange}
-                placeholder="顧客手機號碼"
-                title="會員手機號碼"
-                maxLength={10}
-              />
+              <MemberPhoneField value={memberPhone} onChange={(value) => { onMemberPhoneChange(value); setMemberError(''); }} />
               {hasExistingMember && matchedMemberName ? (
                 <div className="min-h-[46px] px-3.5 rounded-2xl bg-white border border-stone-200 flex items-center justify-between gap-2 text-xs">
                   <span className="font-bold text-espresso-900 truncate">
@@ -257,13 +258,14 @@ export function CheckoutModal({
                     type="text"
                     value={memberNameInput}
                     onChange={(e) => onMemberNameInputChange(e.target.value)}
-                    placeholder="新會員稱呼 (選填)"
+                    placeholder="新會員稱呼"
                     aria-label="新會員稱呼"
                     className="min-h-[46px] px-3.5 rounded-2xl bg-white border border-stone-200 text-sm focus:outline-none focus-visible:ring-2 focus-visible:ring-amberwarm-600"
                   />
                 )
               )}
             </div>}
+            {memberError && <p role="alert" className="text-xs font-bold text-red-700">{memberError}</p>}
           </div>
         </div>
 

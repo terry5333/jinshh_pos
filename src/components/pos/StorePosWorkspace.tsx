@@ -26,6 +26,7 @@ import {
 import { usePos, calculateOrderTotals } from '@/lib/store';
 import { TopNav } from '@/components/common/TopNav';
 import { PosRail } from '@/components/pos/PosRail';
+import { FoodIllustration } from '@/components/liff/FoodIllustration';
 import styles from '@/components/pos/pos-workspace.module.css';
 import { AuthModal } from '@/components/auth/AuthModal';
 import { StoreOnboardingWizard } from '@/components/pos/StoreOnboardingWizard';
@@ -41,6 +42,7 @@ import { IncomingOrderAlert } from '@/components/pos/IncomingOrderAlert';
 import { SettleOrdersDialog } from '@/components/pos/SettleOrdersDialog';
 import { printToIp } from '@/services/ipPrinter';
 import { applyVoucher, voucherIssue } from '@/lib/voucherRules';
+import { normalizeMemberPhone } from '@/lib/memberPhone';
 import { isUnpaidDineOrder } from '@/lib/tableCheckout';
 import { triggerCashDrawerPulse } from '@/services/hardwareService';
 import type {
@@ -81,7 +83,6 @@ export function StorePosWorkspace() {
     updateSettings,
     logCashDrawerOpen,
     triggerDailyReportLine,
-    lookupMemberByPhone,
     resolveProductModifiers,
   } = usePos();
 
@@ -233,8 +234,8 @@ export function StorePosWorkspace() {
   }, [db.orders, orderFilter]);
 
   const matchedMember = useMemo(
-    () => lookupMemberByPhone(memberPhone),
-    [lookupMemberByPhone, memberPhone]
+    () => memberPhone ? db.members.find((member) => normalizeMemberPhone(member.phone) === normalizeMemberPhone(memberPhone)) : undefined,
+    [db.members, memberPhone]
   );
 
   const handleMemberPhoneChange = (phone: string) => {
@@ -793,6 +794,9 @@ export function StorePosWorkspace() {
                       }`}
                     >
                       <div className="space-y-1.5">
+                        <div className="aspect-[2.2] overflow-hidden rounded-xl bg-cream-200 flex items-center justify-center">
+                          {product.imageUrl ? <img src={product.imageUrl} alt="" className="w-full h-full object-cover" /> : <FoodIllustration className="w-full h-full" variant={product.name.length % 3} />}
+                        </div>
                         <div className="flex items-start justify-between gap-2">
                           <span
                             className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-bold tabular-nums ${

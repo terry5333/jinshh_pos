@@ -46,6 +46,7 @@ export function MemberCenterPanel({ manager, onNotify }: MemberCenterPanelProps)
     db.members[0]?.id || ''
   );
   const [newMember, setNewMember] = useState({ phone: '', name: '' });
+  const [memberSearch, setMemberSearch] = useState('');
   const [editingVoucherId, setEditingVoucherId] = useState<string>();
   const [pointsDelta, setPointsDelta] = useState(10);
   const [pointsReason, setPointsReason] = useState('門市活動贈點');
@@ -84,6 +85,10 @@ export function MemberCenterPanel({ manager, onNotify }: MemberCenterPanelProps)
 
   const selectedMember: Member | undefined =
     db.members.find((m) => m.id === selectedMemberId) ?? db.members[0];
+  const filteredMembers = db.members.filter((m) => {
+    const query = memberSearch.trim().toLowerCase();
+    return !query || m.name.toLowerCase().includes(query) || normalizeMemberPhone(m.phone).includes(normalizeMemberPhone(query));
+  });
 
   const memberTxs = selectedMember
     ? db.pointTransactions.filter((t) => t.memberId === selectedMember.id)
@@ -575,8 +580,11 @@ export function MemberCenterPanel({ manager, onNotify }: MemberCenterPanelProps)
             <h3 className="text-sm font-bold text-espresso-900">
               會員名單（共 {db.members.length} 位）
             </h3>
+            <input type="search" value={memberSearch} onChange={(e) => setMemberSearch(e.target.value)} placeholder="搜尋姓名或手機"
+              aria-label="搜尋會員姓名或手機" className="w-full min-h-[44px] rounded-2xl bg-cream-50 border border-stone-200 px-4 text-sm" />
             <div className="space-y-2 max-h-[360px] overflow-y-auto pr-1">
-              {db.members.map((m) => {
+              {filteredMembers.length === 0 && <p className="py-5 text-center text-sm text-espresso-500">{memberSearch ? '找不到符合的會員' : '尚無會員，請先建立會員資料'}</p>}
+              {filteredMembers.map((m) => {
                 const active = selectedMember?.id === m.id;
                 return (
                   <button
@@ -619,7 +627,10 @@ export function MemberCenterPanel({ manager, onNotify }: MemberCenterPanelProps)
               e.preventDefault();
               if (!newMember.phone.trim()) return;
               const phone = normalizeMemberPhone(newMember.phone);
-              if (db.members.some((member) => normalizeMemberPhone(member.phone) === phone)) {
+              if (!/^09\d{8}$/.test(phone)) { onNotify('請輸入 09 開頭的 10 碼手機號碼'); return; }
+              const existing = db.members.find((member) => normalizeMemberPhone(member.phone) === phone);
+              if (existing) {
+                setSelectedMemberId(existing.id); setMemberSearch(phone);
                 onNotify('此手機號碼已建立會員資料');
                 return;
               }
