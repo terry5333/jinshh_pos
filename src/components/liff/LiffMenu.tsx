@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useMemo, useState } from 'react';
+import React, { memo, useDeferredValue, useMemo, useState } from 'react';
 import {
   AlertCircle,
   Clock,
@@ -24,11 +24,30 @@ function ProductPhoto({ product, index }: { product: Product; index: number }) {
   const [failedUrl, setFailedUrl] = useState<string>();
   return product.imageUrl && failedUrl !== product.imageUrl ? (
     // eslint-disable-next-line @next/next/no-img-element
-    <img src={product.imageUrl} alt="" onError={() => setFailedUrl(product.imageUrl)} />
+    <img src={product.imageUrl} alt="" loading={index < 4 ? 'eager' : 'lazy'} decoding="async" onError={() => setFailedUrl(product.imageUrl)} />
   ) : (
     <FoodIllustration variant={index} />
   );
 }
+
+const MenuProductCard = memo(function MenuProductCard({ product: p, index, qty, browseOnly, onProduct }: {
+  product: Product; index: number; qty: number; browseOnly: boolean; onProduct: (p: Product) => void;
+}) {
+  const soldOut = p.stock <= 0;
+  return <button type="button" disabled={soldOut && !browseOnly} onClick={() => onProduct(p)} className={styles.product}>
+    <div className={styles.productImage}>
+      <ProductPhoto product={p} index={index} />
+      {soldOut && <span className={styles.soldOut}>已售完</span>}
+      {!browseOnly && qty > 0 && <span className={styles.selectedQty}>已選 {qty}</span>}
+    </div>
+    <div className={styles.productBody}>
+      <h3>{p.name}</h3>{p.description && <p>{p.description}</p>}
+      <div className={styles.productBottom}><strong>NT$ {p.price.toLocaleString()}</strong>
+        {!soldOut && !browseOnly && <span className={styles.add} aria-hidden="true"><Plus size={19} /></span>}
+      </div>
+    </div>
+  </button>;
+});
 
 interface LiffMenuProps {
   storeTitle: string;
@@ -96,13 +115,14 @@ export function LiffMenu(props: LiffMenuProps) {
     orderNotice,
   } = props;
   const [query, setQuery] = useState('');
+  const deferredQuery = useDeferredValue(query);
   const [failedCover, setFailedCover] = useState<string>();
   const visible = useMemo(() => {
-    const term = query.trim().toLocaleLowerCase();
+    const term = deferredQuery.trim().toLocaleLowerCase();
     return products.filter(
       (p) => !term || `${p.name} ${p.description || ''}`.toLocaleLowerCase().includes(term)
     );
-  }, [products, query]);
+  }, [products, deferredQuery]);
   const coverUrl = settings.coverImageUrl?.trim();
   const cover = coverUrl !== failedCover ? coverUrl : undefined;
 
@@ -314,39 +334,7 @@ export function LiffMenu(props: LiffMenuProps) {
             {orderNotice}
             {visible.length ? (
               <div className={styles.productGrid}>
-                {visible.map((p, index) => {
-                  const soldOut = p.stock <= 0;
-                  const qty = quantities.get(p.id) || 0;
-                  return (
-                    <button
-                      key={p.id}
-                      type="button"
-                      disabled={soldOut && !browseOnly}
-                      onClick={() => onProduct(p)}
-                      className={styles.product}
-                    >
-                      <div className={styles.productImage}>
-                        <ProductPhoto product={p} index={index} />
-                        {soldOut && <span className={styles.soldOut}>已售完</span>}
-                        {!browseOnly && qty > 0 && (
-                          <span className={styles.selectedQty}>已選 {qty}</span>
-                        )}
-                      </div>
-                      <div className={styles.productBody}>
-                        <h3>{p.name}</h3>
-                        {p.description && <p>{p.description}</p>}
-                        <div className={styles.productBottom}>
-                          <strong>NT$ {p.price.toLocaleString()}</strong>
-                          {!soldOut && !browseOnly && (
-                            <span className={styles.add} aria-hidden="true">
-                              <Plus size={19} />
-                            </span>
-                          )}
-                        </div>
-                      </div>
-                    </button>
-                  );
-                })}
+                {visible.map((p, index) => <MenuProductCard key={p.id} product={p} index={index} qty={quantities.get(p.id) || 0} browseOnly={browseOnly} onProduct={onProduct} />)}
               </div>
             ) : (
               <div className={styles.empty}>

@@ -22,10 +22,12 @@ import {
   Trash2,
   ReceiptText,
 } from 'lucide-react';
-import { usePos } from '@/lib/store';
+import { calculateOrderTotals, usePos } from '@/lib/store';
+import { applyVoucher } from '@/lib/voucherRules';
 import { ModifierModal } from '@/components/pos/ModifierModal';
 import { LiffMenu } from '@/components/liff/LiffMenu';
 import { TableCheckoutCard } from '@/components/liff/TableCheckoutCard';
+import { VoucherPicker } from '@/components/liff/VoucherPicker';
 import { normalizeMemberPhone } from '@/lib/memberPhone';
 import styles from '@/components/liff/liff.module.css';
 import { NumericInput } from '@/components/common/VirtualNumericKeypad';
@@ -92,7 +94,8 @@ export default function LiffOrderingPage() {
   const [cart, setCart] = useState<OrderItem[]>([]);
   const [cartSheetOpen, setCartSheetOpen] = useState(false);
   const [membershipChoice, setMembershipChoice] = useState(false);
-  const [dineMemberStep, setDineMemberStep] = useState<'choice' | 'phone' | 'register' | null>(null);
+  const [dineMemberStep, setDineMemberStep] = useState<'choice' | 'phone' | 'register' | 'voucher' | null>(null);
+  const [selectedVoucherId, setSelectedVoucherId] = useState<string>();
   const [orderMemberPhone, setOrderMemberPhone] = useState('');
   const [orderMemberError, setOrderMemberError] = useState('');
   const [registrationLaunched, setRegistrationLaunched] = useState(false);
@@ -266,6 +269,16 @@ export default function LiffOrderingPage() {
     : '門市目前暫停線上點餐接單，僅供瀏覽菜單';
 
   const totalAmount = cart.reduce((s, i) => s + i.lineTotal, 0);
+  const couponPreview = useMemo(() => {
+    if (!selectedVoucherId) return null;
+    const member = orderType === 'dine-in' ? db.members.find((m) => normalizeMemberPhone(m.phone) === normalizeMemberPhone(orderMemberPhone)) : registeredMember;
+    const voucher = member?.vouchers?.find((v) => v.id === selectedVoucherId);
+    if (!voucher) return null;
+    try {
+      const result = applyVoucher(voucher, cart, db.products);
+      return { total: calculateOrderTotals(result.items, result.discount, 0).total, gift: result.items.find((i) => i.voucherId)?.productName };
+    } catch { return null; }
+  }, [selectedVoucherId, orderType, db.members, db.products, orderMemberPhone, registeredMember, cart]);
   const totalQty = cart.reduce((s, i) => s + i.quantity, 0);
 
   const productQtyInCart = useMemo(() => {
@@ -362,6 +375,7 @@ export default function LiffOrderingPage() {
         items: cart,
         pickupAt: orderType === 'takeout' ? (pickupTime === 'asap' ? Date.now() : new Date(pickupTime).getTime()) : undefined,
         needsUtensils: orderType === 'takeout' ? needsUtensils : undefined,
+        voucherId: orderType === 'dine-in' && !chosenMember ? undefined : selectedVoucherId,
         memberName: (orderType === 'dine-in' ? chosenMember?.name : registeredMember?.name) || `${tableNo} 顧客`,
         memberPhone: orderType === 'dine-in' ? chosenMember?.phone : registeredMember?.phone,
         lineUserId: orderType === 'dine-in' ? chosenMember?.lineUserId : registeredMember?.lineUserId || lineUserId || undefined,
@@ -369,11 +383,14 @@ export default function LiffOrderingPage() {
       setCart([]);
       setMembershipChoice(false);
       setDineMemberStep(null); setOrderMemberPhone(''); setOrderMemberError('');
+      setSelectedVoucherId(undefined);
       setPickupTime('asap');
       setNeedsUtensils(false);
       setCartSheetOpen(false);
       setSubmittedOrder(created);
       window.scrollTo({ top: 0, behavior: 'smooth' });
+    } catch (error) {
+      setOrderMemberError(error instanceof Error ? error.message : '訂單送出失敗，請重試');
     } finally {
       setSubmitting(false);
     }
@@ -703,13 +720,13 @@ export default function LiffOrderingPage() {
             memberPoints={registeredMember?.points}
             quantities={productQtyInCart}
             totalQty={totalQty}
-            totalAmount={totalAmount}
+            totalAmount={couponPreview?.total ?? totalAmount}
             onMember={() => {
               setPageTab('member');
               window.scrollTo({ top: 0 });
             }}
             onProduct={setModProduct}
-            onCart={() => { setDineMemberStep(null); setOrderMemberError(''); setCartSheetOpen(true); }}
+            onCart={() => { setDineMemberStep(null); setOrderMemberError(''); setSelectedVoucherId(undefined); setCartSheetOpen(true); }}
             orderNotice={
               submittedOrder?.type === 'dine-in' ? (
                 <TableCheckoutCard order={submittedOrder} storeId={activeStoreId} />
@@ -856,7 +873,7 @@ export default function LiffOrderingPage() {
                   <div className="flex items-center justify-between text-sm">
                     <span className="font-semibold text-[#6E6760]">訂單合計</span>
                     <span className="text-xl font-extrabold text-[#1C1815] tabular-nums">
-                      NT${totalAmount}
+                      NT${(couponPreview?.total ?? totalAmount).toLocaleString()}
                     </span>
                   </div>
                   <div className="text-[11px] text-[#6f655d] bg-[#f8f5f0] rounded-xl px-3 py-2">
@@ -877,6 +894,8 @@ export default function LiffOrderingPage() {
                     <label className="flex items-center gap-2"><input type="checkbox" checked={needsUtensils} onChange={(e) => setNeedsUtensils(e.target.checked)} /> 需要餐具</label>
                     <p className="text-xs text-stone-600">付款方式 · 到店付款</p>
                   </div>}
+                  {orderType === 'takeout' && registeredMember && Boolean(registeredMember.vouchers?.length) && <VoucherPicker vouchers={registeredMember.vouchers ?? []} items={cart} products={db.products} selected={selectedVoucherId} onSelect={setSelectedVoucherId} />}
+                  {orderType === 'takeout' && orderMemberError && <p role="alert" className="text-sm text-red-700">{orderMemberError}</p>}
                   {orderType === 'dine-in' && dineMemberStep && <div className="rounded-xl bg-amber-50 p-3 space-y-3 text-sm">
                     {dineMemberStep === 'choice' && <>
                       <p className="font-bold">請問您有門市會員嗎？</p>
@@ -891,7 +910,18 @@ export default function LiffOrderingPage() {
                         <input type="tel" inputMode="tel" value={orderMemberPhone} onChange={(e) => { setOrderMemberPhone(e.target.value); setOrderMemberError(''); }} placeholder="輸入登記的手機號碼" className="block w-full mt-1 rounded-xl border bg-white p-3" />
                       </label>
                       {orderMemberError && <p role="alert" className="text-red-700">{orderMemberError}</p>}
-                      <button type="button" disabled={submitting || !orderMemberPhone.trim()} className="rounded-xl bg-[#29241f] text-white px-3 py-2 disabled:opacity-50" onClick={() => void handleSubmitOrder('phone')}>確認會員並送單</button>
+                      <button type="button" disabled={submitting || !orderMemberPhone.trim()} className="rounded-xl bg-[#29241f] text-white px-3 py-2 disabled:opacity-50" onClick={() => {
+                        const member = db.members.find((m) => normalizeMemberPhone(m.phone) === normalizeMemberPhone(orderMemberPhone));
+                        if (!member) { setOrderMemberError('找不到此電話的會員資料，請確認號碼。'); return; }
+                        if (member.vouchers?.some((v) => v.status === 'available')) { setOrderMemberError(''); setDineMemberStep('voucher'); }
+                        else void handleSubmitOrder('phone');
+                      }}>確認會員</button>
+                    </>}
+                    {dineMemberStep === 'voucher' && <>
+                      <VoucherPicker vouchers={db.members.find((m) => normalizeMemberPhone(m.phone) === normalizeMemberPhone(orderMemberPhone))?.vouchers ?? []} items={cart} products={db.products} selected={selectedVoucherId} onSelect={setSelectedVoucherId} />
+                      <p className="font-bold">優惠後合計 NT${(couponPreview?.total ?? totalAmount).toLocaleString()}{couponPreview?.gift && ` · 贈 ${couponPreview.gift}`}</p>
+                      {orderMemberError && <p role="alert" className="text-red-700">{orderMemberError}</p>}
+                      <button type="button" disabled={submitting} className="rounded-xl bg-[#29241f] text-white px-3 py-2" onClick={() => void handleSubmitOrder('phone')}>確認優惠並送單</button>
                     </>}
                     {dineMemberStep === 'register' && <>
                       <p className="font-bold">加入 LINE 會員可享集點與門市優惠</p>
@@ -900,7 +930,7 @@ export default function LiffOrderingPage() {
                       <button type="button" className="rounded-xl border bg-white px-3 py-2" onClick={() => setDineMemberStep('phone')}>已完成註冊，輸入電話</button>
                       <button type="button" className="rounded-xl border bg-white px-3 py-2" onClick={() => void handleSubmitOrder('guest')}>略過送單</button>
                     </>}
-                    <button type="button" className="text-xs underline" onClick={() => { setDineMemberStep(null); setOrderMemberError(''); }}>返回確認餐點</button>
+                    <button type="button" className="text-xs underline" onClick={() => { setDineMemberStep(null); setOrderMemberError(''); setSelectedVoucherId(undefined); }}>返回確認餐點</button>
                   </div>}
                   {orderType !== 'dine-in' && !registeredMember && membershipChoice && <div className="rounded-xl bg-amber-50 p-3 space-y-2 text-sm">
                     <p className="font-bold">您有會員嗎？加入會員可享集點與入會優惠。</p>

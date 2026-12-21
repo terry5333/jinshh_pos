@@ -4,7 +4,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { Bell, Volume2 } from 'lucide-react';
 import type { Order } from '@/types/pos';
 
-export function IncomingOrderAlert({ orders, onAccept }: { orders: Order[]; onAccept: (id: string) => void }) {
+export function IncomingOrderAlert({ orders, onAccept, onOpen }: { orders: Order[]; onAccept: (id: string) => void; onOpen?: (id: string) => void }) {
   const [enabled, setEnabled] = useState(false);
   const audio = useRef<AudioContext | null>(null);
   const pending = orders.filter((o) => o.status === 'pending');
@@ -52,9 +52,12 @@ export function IncomingOrderAlert({ orders, onAccept }: { orders: Order[]; onAc
       <strong className="text-sm">{count ? `${count} 筆訂單等待接單` : '目前沒有待接訂單'}</strong>
       {!enabled && <button type="button" onClick={() => void enableSound()} className="rounded-xl bg-espresso-900 text-white px-3 py-2 text-xs font-bold flex items-center gap-1"><Volume2 size={15} /> 開啟接單提示音</button>}
       {enabled && <span className="text-xs text-emerald-700">提示音已開啟</span>}
-      {pending.map((o) => <button key={o.id} type="button" onClick={() => onAccept(o.id)} className="rounded-xl bg-amber-700 text-white px-3 py-2 text-xs font-bold">
-        接單 #{o.orderNumber} · {o.type === 'dine-in' ? o.tableNo : o.source === 'phone' ? '電話' : '外帶'}
-      </button>)}
+      {pending.map((o) => <div key={o.id} className="flex gap-1 rounded-xl border border-amber-300 bg-white p-1">
+        {o.type === 'dine-in' && o.paid === false && onOpen && <button type="button" onClick={() => onOpen(o.id)} className="rounded-lg border border-amber-300 px-3 py-2 text-xs font-bold">載入 {o.tableNo} · #{o.orderNumber}</button>}
+        <button type="button" onClick={() => onAccept(o.id)} className="rounded-lg bg-amber-700 text-white px-3 py-2 text-xs font-bold">
+          接單 #{o.orderNumber} · {o.type === 'dine-in' ? o.tableNo : o.source === 'phone' ? '電話' : '外帶'}
+        </button>
+      </div>)}
     </div>
   </section>;
 }

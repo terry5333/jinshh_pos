@@ -38,6 +38,7 @@ import { SalesReport } from '@/components/pos/SalesReport';
 import { IncomingOrderAlert } from '@/components/pos/IncomingOrderAlert';
 import { SettleOrdersDialog } from '@/components/pos/SettleOrdersDialog';
 import { printToIp } from '@/services/ipPrinter';
+import { applyVoucher, voucherIssue } from '@/lib/voucherRules';
 import { triggerCashDrawerPulse } from '@/services/hardwareService';
 import type {
   DiscountConfig,
@@ -78,6 +79,7 @@ export function StorePosWorkspace() {
     logCashDrawerOpen,
     triggerDailyReportLine,
     lookupMemberByPhone,
+    resolveProductModifiers,
   } = usePos();
 
   const [workspaceMode, setWorkspaceMode] = useState<WorkspaceMode>('tables');
@@ -232,10 +234,38 @@ export function StorePosWorkspace() {
   );
 
   const handleMemberPhoneChange = (phone: string) => {
+    if (appliedVoucherId) {
+      setCartItems((items) => items.filter((i) => !i.voucherId));
+      setDiscountConfig({ type: 'none', value: 0 });
+    }
     setMemberPhone(phone);
     setMemberConfirmed(false);
     setPointsToRedeem(0);
     setAppliedVoucherId(undefined);
+  };
+
+  const handleSelectVoucher = (id: string | undefined) => {
+    if (!id) {
+      setAppliedVoucherId(undefined);
+      setCartItems((items) => items.filter((i) => !i.voucherId));
+      setDiscountConfig({ type: 'none', value: 0 });
+      return;
+    }
+    const voucher = matchedMember?.vouchers?.find((v) => v.id === id);
+    if (!voucher || !memberConfirmed) return;
+    try {
+      const result = applyVoucher(voucher, cartItems, db.products);
+      setCartItems(result.items); setDiscountConfig(result.discount); setAppliedVoucherId(id);
+      setPointsToRedeem(0);
+    } catch (error) { showToast(error instanceof Error ? error.message : '無法使用優惠券'); }
+  };
+
+  const handleDiscountChange = (discount: DiscountConfig) => {
+    if (appliedVoucherId) {
+      setAppliedVoucherId(undefined);
+      setCartItems((items) => items.filter((i) => !i.voucherId));
+    }
+    setDiscountConfig(discount);
   };
 
   const { total } = useMemo(
@@ -273,6 +303,7 @@ export function StorePosWorkspace() {
     setPhoneMode(false);
     setOrderType('dine-in');
     setTableNo(name);
+    setActiveCategoryId('all'); setSearchQuery('');
     setWorkspaceMode('pos');
   };
 
@@ -280,7 +311,22 @@ export function StorePosWorkspace() {
     if (preorderId) resetCart();
     setPhoneMode(false);
     setOrderType('takeout');
+    setActiveCategoryId('all'); setSearchQuery('');
     setWorkspaceMode('pos');
+  };
+
+  const handleProductClick = (product: Product) => {
+    const originalQty = preorderId ? (db.orders.find((o) => o.id === preorderId)?.items ?? [])
+      .filter((i) => i.productId === product.id).reduce((n, i) => n + i.quantity, 0) : 0;
+    const inCart = cartItems.filter((i) => i.productId === product.id).reduce((n, i) => n + i.quantity, 0);
+    if (inCart >= product.stock + originalQty) { showToast('此品項庫存不足'); return; }
+    if (resolveProductModifiers(product).length) { setModifierProduct(product); return; }
+    setCartItems((items) => {
+      const plain = items.find((i) => i.productId === product.id && !i.voucherId && !i.isComplimentary && !i.note && !i.selectedModifiers.length && !i.redeemWithPoints);
+      return plain ? items.map((i) => i.id === plain.id ? { ...i, quantity: i.quantity + 1, lineTotal: i.unitPrice * (i.quantity + 1) } : i)
+        : [...items, { id: `item-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`, productId: product.id, productName: product.name,
+          unitPrice: product.price, quantity: 1, selectedModifiers: [], lineTotal: product.price }];
+    });
   };
 
   const openPreorder = (code: { orderId?: string; tableNo?: string }) => {
@@ -301,6 +347,13 @@ export function StorePosWorkspace() {
   };
 
   const handleUpdateQty = (itemId: string, delta: number) => {
+    const item = cartItems.find((i) => i.id === itemId);
+    if (item && delta > 0) {
+      const product = db.products.find((p) => p.id === item.productId);
+      const reserved = preorderId ? (db.orders.find((o) => o.id === preorderId)?.items ?? []).filter((i) => i.productId === item.productId).reduce((n, i) => n + i.quantity, 0) : 0;
+      const quantity = cartItems.filter((i) => i.productId === item.productId).reduce((n, i) => n + i.quantity, 0);
+      if (!product || quantity + delta > product.stock + reserved) { showToast('此品項庫存不足'); return; }
+    }
     setCartItems((prev) =>
       prev
         .map((item) => {
@@ -372,12 +425,21 @@ export function StorePosWorkspace() {
     cashReceived?: number,
     paid = true
   ) => {
+    if (appliedVoucherId) {
+      const voucher = memberConfirmed ? matchedMember?.vouchers?.find((v) => v.id === appliedVoucherId) : undefined;
+      const issue = voucher ? voucherIssue(voucher, cartItems, db.products) : '請重新確認會員及優惠券';
+      if (issue) { setCheckoutOpen(false); showToast(issue); return; }
+    }
     if (preorderId) {
       if (!paid) return;
       const revised = reviseDineOrder(preorderId, cartItems, discountConfig, memberConfirmed ? pointsToRedeem : 0);
       if (!revised) { setCheckoutOpen(false); resetCart(); showToast('此筆預點單已無法結帳，請重新掃碼'); return; }
       const phone = memberConfirmed ? matchedMember?.phone : memberPhone.trim() || undefined;
-      markOrderPaid(revised.id, paymentMethod, cashReceived, phone ? { phone, name: memberNameInput.trim() || undefined } : undefined);
+      markOrderPaid(revised.id, paymentMethod, cashReceived, phone ? { phone, name: memberNameInput.trim() || undefined, voucherId: appliedVoucherId } : undefined);
+      if (revised.status === 'pending') {
+        updateOrderStatus(revised.id, 'preparing');
+        if (db.settings.printerIp) void printOrder({ ...revised, status: 'preparing', paid: true });
+      }
       setCheckoutOpen(false); resetCart();
       setCompletedReceipt({ order: { ...revised, paid: true, paidAt: Date.now(), paymentMethod, cashReceived }, linePreview: null, defaultTab: 'receipt' });
       showToast(`已完成原預點單 #${revised.orderNumber} 收款`);
@@ -637,7 +699,9 @@ export function StorePosWorkspace() {
         </div>
       </div>
 
-      <IncomingOrderAlert orders={db.orders} onAccept={acceptOrder} />
+      <IncomingOrderAlert orders={db.orders} onAccept={acceptOrder} onOpen={(id) => {
+        if (!openPreorder({ orderId: id })) showToast('此筆訂單目前無法載入');
+      }} />
 
       {/* MODE 1: INTERACTIVE FLOORPLAN TABLE MAP */}
       {workspaceMode === 'tables' && (
@@ -742,6 +806,7 @@ export function StorePosWorkspace() {
                   </span>
                 </div>
                 <div className="flex items-center gap-2">
+                  {orderType === 'dine-in' && currentSelectionOrders.filter((o) => o.paid === false).map((o) => <button key={o.id} type="button" onClick={() => { if (!openPreorder({ orderId: o.id })) showToast('此筆訂單目前無法載入'); }} className="px-3 py-2 rounded-xl bg-white border border-amber-300 font-bold">載入 #{o.orderNumber}</button>)}
                   {orderType === 'dine-in' &&
                     currentSelectionOrders.some((o) => o.paid === false) && (
                       <button
@@ -821,16 +886,17 @@ export function StorePosWorkspace() {
 
             {/* Product Grid */}
             <div className="flex-1 overflow-y-auto pr-1">
-              <div className="grid grid-cols-2 sm:grid-cols-3 gap-3 sm:gap-4 pb-4">
+              <div className="grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-4 gap-2 sm:gap-3 pb-4">
                 {filteredProducts.map((product) => {
-                  const soldOut = product.stock <= 0;
+                  const reserved = preorderId ? (db.orders.find((o) => o.id === preorderId)?.items ?? []).filter((i) => i.productId === product.id).reduce((n, i) => n + i.quantity, 0) : 0;
+                  const soldOut = product.stock + reserved <= 0;
                   const lowStock = !soldOut && product.stock <= product.safetyStock;
                   return (
                     <button
                       key={product.id}
                       type="button"
                       disabled={soldOut}
-                      onClick={() => setModifierProduct(product)}
+                      onClick={() => handleProductClick(product)}
                       className={`group text-left rounded-3xl p-4 border transition-all flex flex-col justify-between min-h-[146px] ${
                         soldOut
                           ? 'bg-stone-200/60 border-stone-300/60 opacity-60 cursor-not-allowed'
@@ -910,11 +976,12 @@ export function StorePosWorkspace() {
           <section className="lg:col-span-4 lg:h-full min-h-[460px]">
             <CartPanel
               preorder={Boolean(preorderId)}
+              voucherAlreadyApplied={Boolean(preorderId && db.orders.find((o) => o.id === preorderId)?.appliedVoucherId)}
               items={cartItems}
               orderType={orderType}
               tableNo={tableNo}
               discountConfig={discountConfig}
-              setDiscountConfig={setDiscountConfig}
+              setDiscountConfig={handleDiscountChange}
               memberPhone={memberPhone}
               onMemberPhoneChange={handleMemberPhoneChange}
               matchedMember={matchedMember}
@@ -923,7 +990,7 @@ export function StorePosWorkspace() {
               pointsToRedeem={pointsToRedeem}
               setPointsToRedeem={setPointsToRedeem}
               appliedVoucherId={appliedVoucherId}
-              onSelectVoucher={setAppliedVoucherId}
+              onSelectVoucher={handleSelectVoucher}
               heldCount={db.heldOrders.length}
               onUpdateQty={handleUpdateQty}
               onToggleItemComp={handleToggleItemComp}
@@ -1211,7 +1278,13 @@ export function StorePosWorkspace() {
       <ModifierModal
         product={modifierProduct}
         onClose={() => setModifierProduct(null)}
-        onConfirm={(item) => setCartItems((prev) => [...prev, item])}
+        onConfirm={(item) => {
+          const product = db.products.find((p) => p.id === item.productId);
+          const reserved = preorderId ? (db.orders.find((o) => o.id === preorderId)?.items ?? []).filter((i) => i.productId === item.productId).reduce((n, i) => n + i.quantity, 0) : 0;
+          const inCart = cartItems.filter((i) => i.productId === item.productId).reduce((n, i) => n + i.quantity, 0);
+          if (!product || inCart + item.quantity > product.stock + reserved) { showToast('此品項庫存不足，請調整數量'); return; }
+          setCartItems((prev) => [...prev, item]);
+        }}
       />
 
       <HeldOrdersDrawer

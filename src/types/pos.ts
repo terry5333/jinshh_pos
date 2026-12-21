@@ -58,6 +58,7 @@ export interface SelectedModifier {
 }
 
 export interface OrderItem {
+  voucherId?: string;
   id: string;
   productId: string;
   productName: string;
@@ -149,6 +150,7 @@ export type VoucherConditionType = 'unconditional' | 'conditional';
 export type VoucherRewardType = 'fixed_discount' | 'percent_discount' | 'free_item';
 
 export interface VoucherTemplate {
+  freeProductId?: string;
   id: string;
   title: string;
   subtitle: string;
@@ -165,6 +167,7 @@ export interface VoucherTemplate {
 }
 
 export interface GiftVoucher {
+  freeProductId?: string;
   id: string;
   templateId?: string;
   title: string;

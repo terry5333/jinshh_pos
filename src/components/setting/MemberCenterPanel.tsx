@@ -46,6 +46,7 @@ export function MemberCenterPanel({ manager, onNotify }: MemberCenterPanelProps)
     db.members[0]?.id || ''
   );
   const [newMember, setNewMember] = useState({ phone: '', name: '' });
+  const [editingVoucherId, setEditingVoucherId] = useState<string>();
   const [pointsDelta, setPointsDelta] = useState(10);
   const [pointsReason, setPointsReason] = useState('門市活動贈點');
 
@@ -64,6 +65,7 @@ export function MemberCenterPanel({ manager, onNotify }: MemberCenterPanelProps)
     conditionNote: string;
     rewardType: VoucherRewardType;
     rewardValue: number;
+    freeProductId: string;
     validDays: number;
     autoGrantOnRegister: boolean;
   }>({
@@ -75,6 +77,7 @@ export function MemberCenterPanel({ manager, onNotify }: MemberCenterPanelProps)
     conditionNote: '',
     rewardType: 'fixed_discount',
     rewardValue: 30,
+    freeProductId: '',
     validDays: 30,
     autoGrantOnRegister: false,
   });
@@ -115,6 +118,12 @@ export function MemberCenterPanel({ manager, onNotify }: MemberCenterPanelProps)
       onNotify('請輸入優惠券名稱');
       return;
     }
+    if (voucherForm.rewardType === 'free_item' && !voucherForm.freeProductId) {
+      onNotify('請選擇指定贈菜'); return;
+    }
+    if (voucherForm.rewardType !== 'free_item' && (voucherForm.rewardValue <= 0 || (voucherForm.rewardType === 'percent_discount' && voucherForm.rewardValue > 100))) {
+      onNotify('請輸入有效的折抵金額或折扣百分比'); return;
+    }
     const autoSub =
       voucherForm.subtitle.trim() ||
       (voucherForm.rewardType === 'fixed_discount'
@@ -125,6 +134,7 @@ export function MemberCenterPanel({ manager, onNotify }: MemberCenterPanelProps)
 
     upsertVoucherTemplate(
       {
+        id: editingVoucherId,
         title: voucherForm.title,
         subtitle: autoSub,
         codePrefix: voucherForm.codePrefix || 'VIP',
@@ -136,6 +146,7 @@ export function MemberCenterPanel({ manager, onNotify }: MemberCenterPanelProps)
             : undefined,
         rewardType: voucherForm.rewardType,
         rewardValue: voucherForm.rewardType === 'free_item' ? 0 : voucherForm.rewardValue,
+        freeProductId: voucherForm.rewardType === 'free_item' ? voucherForm.freeProductId : undefined,
         validDays: voucherForm.validDays,
         autoGrantOnRegister: voucherForm.autoGrantOnRegister,
         active: true,
@@ -148,7 +159,8 @@ export function MemberCenterPanel({ manager, onNotify }: MemberCenterPanelProps)
       subtitle: '',
       conditionNote: '',
     }));
-    onNotify(`已建立${voucherForm.conditionType === 'conditional' ? '條件式' : '非條件式'}優惠券`);
+    onNotify(editingVoucherId ? '已更新優惠券範本' : `已建立${voucherForm.conditionType === 'conditional' ? '條件式' : '非條件式'}優惠券`);
+    setEditingVoucherId(undefined);
   };
 
   return (
@@ -270,6 +282,7 @@ export function MemberCenterPanel({ manager, onNotify }: MemberCenterPanelProps)
         </div>
 
         <form
+          id="voucher-template-form"
           onSubmit={handleCreateVoucher}
           className="rounded-2xl bg-cream-50 border border-stone-200/80 p-4 space-y-4"
         >
@@ -356,9 +369,12 @@ export function MemberCenterPanel({ manager, onNotify }: MemberCenterPanelProps)
               />
             ) : (
               <div>
-                <label className="block text-xs font-semibold text-espresso-700 mb-1.5">
-                  贈品說明
-                </label>
+                <label className="block text-xs font-semibold text-espresso-700 mb-1.5">指定贈菜</label>
+                <select required value={voucherForm.freeProductId} onChange={(e) => setVoucherForm((p) => ({ ...p, freeProductId: e.target.value }))} className="w-full min-h-[46px] rounded-2xl border bg-white px-3 text-sm">
+                  <option value="">選擇商品</option>
+                  {db.products.filter((p) => p.available).map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
+                </select>
+                <label className="block text-xs font-semibold text-espresso-700 my-1.5">贈品說明</label>
                 <input
                   type="text"
                   value={voucherForm.subtitle}
@@ -444,8 +460,9 @@ export function MemberCenterPanel({ manager, onNotify }: MemberCenterPanelProps)
               className="min-h-[44px] px-5 rounded-2xl bg-espresso-900 hover:bg-espresso-700 text-white text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer"
             >
               <Plus className="w-4 h-4" />
-              建立優惠券範本
+              {editingVoucherId ? '儲存優惠券範本' : '建立優惠券範本'}
             </button>
+            {editingVoucherId && <button type="button" className="rounded-xl border px-4 py-2 text-sm" onClick={() => { setEditingVoucherId(undefined); setVoucherForm((p) => ({ ...p, title: '', subtitle: '', conditionNote: '', freeProductId: '' })); }}>取消編輯</button>}
           </div>
         </form>
 
@@ -485,7 +502,13 @@ export function MemberCenterPanel({ manager, onNotify }: MemberCenterPanelProps)
                           </span>
                         )}
                       </div>
-                      <button
+                      <div className="flex gap-1"><button type="button" className="rounded-lg border px-2 py-1 text-xs font-bold" onClick={() => {
+                        setEditingVoucherId(tpl.id);
+                        setVoucherForm({ title: tpl.title, subtitle: tpl.subtitle, codePrefix: tpl.codePrefix, conditionType: tpl.conditionType,
+                          minSpend: tpl.minSpend, conditionNote: tpl.conditionNote ?? '', rewardType: tpl.rewardType,
+                          rewardValue: tpl.rewardValue, freeProductId: tpl.freeProductId ?? '', validDays: tpl.validDays, autoGrantOnRegister: Boolean(tpl.autoGrantOnRegister) });
+                        document.getElementById('voucher-template-form')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                      }}>編輯</button><button
                         type="button"
                         onClick={() => {
                           deleteVoucherTemplate(tpl.id, manager);
@@ -495,7 +518,7 @@ export function MemberCenterPanel({ manager, onNotify }: MemberCenterPanelProps)
                         className="p-1.5 rounded-lg text-espresso-400 hover:text-red-600 hover:bg-red-50 cursor-pointer"
                       >
                         <Trash2 className="w-4 h-4" />
-                      </button>
+                      </button></div>
                     </div>
 
                     <div className="text-sm font-extrabold text-espresso-900">{tpl.title}</div>

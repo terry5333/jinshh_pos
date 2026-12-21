@@ -53,7 +53,7 @@
 .categories button { flex: none; gap: 6px; border-radius: 999px; padding: 8px 15px; background: white; border: 1px solid var(--line); color: var(--muted); font-size: 14px; font-weight: 650; }
 .categories button.catActive { background: var(--ink); color: white; border-color: var(--ink); }
 .productGrid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; }
-.product { display: flex; flex-direction: column; text-align: left; background: white; border: 1px solid var(--line); border-radius: 20px; overflow: hidden; color: var(--ink); min-width: 0; transition: border-color .15s, transform .15s; }
+.product { display: flex; flex-direction: column; text-align: left; background: white; border: 1px solid var(--line); border-radius: 20px; overflow: hidden; color: var(--ink); min-width: 0; transition: border-color .15s; content-visibility: auto; contain-intrinsic-size: auto 220px; }
 .product:not(:disabled):hover { border-color: #c67c65; transform: translateY(-2px); }
 .product:disabled { cursor: not-allowed; }
 .productImage { position: relative; width: 100%; aspect-ratio: 1.55; overflow: hidden; background: #f0ddc8; }

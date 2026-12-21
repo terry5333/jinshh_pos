@@ -18,6 +18,7 @@ import {
 } from 'lucide-react';
 import { calculateOrderTotals, usePos } from '@/lib/store';
 import { NumericInput } from '@/components/common/VirtualNumericKeypad';
+import { voucherIssue } from '@/lib/voucherRules';
 import type {
   DiscountConfig,
   Member,
@@ -27,6 +28,7 @@ import type {
 
 interface CartPanelProps {
   preorder?: boolean;
+  voucherAlreadyApplied?: boolean;
   items: OrderItem[];
   orderType: OrderType;
   tableNo: string;
@@ -53,6 +55,7 @@ interface CartPanelProps {
 
 export function CartPanel({
   preorder = false,
+  voucherAlreadyApplied = false,
   items,
   orderType,
   tableNo,
@@ -207,7 +210,7 @@ export function CartPanel({
                 </div>
               </div>
 
-              <div className="flex items-center justify-between pt-1 gap-2">
+              {item.voucherId ? <p className="text-xs font-bold text-emerald-700">優惠券贈菜</p> : <div className="flex items-center justify-between pt-1 gap-2">
                 <div className="flex items-center gap-1">
                   <button
                     type="button"
@@ -253,7 +256,7 @@ export function CartPanel({
                     <Plus className="w-3.5 h-3.5" />
                   </button>
                 </div>
-              </div>
+              </div>}
             </div>
           ))
         )}
@@ -377,15 +380,15 @@ export function CartPanel({
                     </div>
                   </div>
 
-                  {(matchedMember.vouchers?.filter((v) => v.status === 'available').length ?? 0) >
+                  {voucherAlreadyApplied && <p className="text-xs font-bold text-emerald-700">此預點單已使用優惠券</p>}
+                  {!voucherAlreadyApplied && (matchedMember.vouchers?.filter((v) => v.status === 'available').length ?? 0) >
                     0 && (
                     <div className="flex flex-wrap gap-1.5">
                       {matchedMember.vouchers
                         ?.filter((v) => v.status === 'available')
                         .map((v) => {
-                          const minSpend = v.minSpend ?? 0;
-                          const eligible =
-                            v.conditionType !== 'conditional' || subtotal >= minSpend;
+                          const issue = voucherIssue(v, items, db.products);
+                          const eligible = !issue;
                           const active = appliedVoucherId === v.id;
                           return (
                             <button
@@ -393,28 +396,7 @@ export function CartPanel({
                               type="button"
                               disabled={!eligible}
                               onClick={() => {
-                                if (active) {
-                                  onSelectVoucher?.(undefined);
-                                  setDiscountConfig({ type: 'none', value: 0 });
-                                  return;
-                                }
-                                onSelectVoucher?.(v.id);
-                                if (v.rewardType === 'fixed_discount' && (v.rewardValue ?? 0) > 0) {
-                                  setDiscountConfig({
-                                    type: 'fixed',
-                                    value: v.rewardValue ?? 0,
-                                    reason: `優惠券：${v.title}`,
-                                  });
-                                } else if (
-                                  v.rewardType === 'percent_discount' &&
-                                  (v.rewardValue ?? 0) > 0
-                                ) {
-                                  setDiscountConfig({
-                                    type: 'percent',
-                                    value: v.rewardValue ?? 0,
-                                    reason: `優惠券：${v.title}`,
-                                  });
-                                }
+                                onSelectVoucher?.(active ? undefined : v.id);
                               }}
                               className={`px-2.5 py-1.5 rounded-xl text-[11px] font-bold border transition-all text-left ${
                                 !eligible
@@ -424,8 +406,8 @@ export function CartPanel({
                                   : 'bg-white border-amberwarm-300 text-amberwarm-800 hover:bg-amberwarm-50 cursor-pointer'
                               }`}
                             >
-                              {v.title}
-                              {!eligible && `（差$${minSpend - subtotal}）`}
+                              {v.title} · {v.rewardType === 'free_item' ? `贈 ${db.products.find((p) => p.id === v.freeProductId)?.name ?? '指定商品'}` : v.rewardType === 'percent_discount' ? `折 ${v.rewardValue}%` : `折 NT$${v.rewardValue ?? 0}`}
+                              {issue && `（${issue}）`}
                               {active && ' ✓'}
                             </button>
                           );

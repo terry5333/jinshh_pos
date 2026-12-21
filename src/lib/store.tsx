@@ -10,6 +10,7 @@ import React, {
   useState,
 } from 'react';
 import { usePathname } from 'next/navigation';
+import { applyVoucher, voucherIssue } from './voucherRules';
 import { hashPattern } from './crypto';
 import {
   deleteStoreTenantRemote,
@@ -166,6 +167,7 @@ interface PosContextValue {
     lineUserId?: string;
     pickupAt?: number;
     needsUtensils?: boolean;
+    voucherId?: string;
   }) => Promise<Order>;
   redeemProductWithPoints: (payload: {
     product: Product;
@@ -185,7 +187,7 @@ interface PosContextValue {
     orderId: string,
     paymentMethod: PaymentMethod,
     cashReceived?: number,
-    membership?: { phone: string; name?: string }
+    membership?: { phone: string; name?: string; voucherId?: string }
   ) => void;
   voidOrder: (orderId: string, reason: string, manager: Employee) => void;
   updateProduct: (
@@ -350,6 +352,19 @@ function normalizePosState(raw: Partial<PosDatabaseState>): PosDatabaseState {
   };
 }
 
+function reuseUnchangedMenu(previous: PosDatabaseState, next: PosDatabaseState): PosDatabaseState {
+  const same = <T,>(a: T, b: T): T => JSON.stringify(a) === JSON.stringify(b) ? a : b;
+  const previousProducts = new Map(previous.products.map((p) => [p.id, p]));
+  const products = same(previous.products, next.products.map((p) => {
+    const old = previousProducts.get(p.id);
+    return old ? same(old, p) : p;
+  }));
+  return { ...next, products, categories: same(previous.categories, next.categories),
+    modifierTemplates: same(previous.modifierTemplates, next.modifierTemplates),
+    tables: same(previous.tables, next.tables), settings: same(previous.settings, next.settings),
+    members: same(previous.members, next.members), orders: same(previous.orders, next.orders) };
+}
+
 function normalizeStoreTenant(raw: Partial<StoreTenant>, fallbackId: string): StoreTenant {
   const id = raw.id || fallbackId;
   return {
@@ -447,6 +462,8 @@ export function PosProvider({ children }: { children: React.ReactNode }) {
   const [currentEmployeeId, setCurrentEmployeeId] = useState<string | null>(null);
   const syncMode: 'firebase' | 'local' = isFirebaseConfigured() ? 'firebase' : 'local';
   const hasHandledInitialRemoteRef = useRef(false);
+  const remoteStoreCache = useRef(new Map<string, { fingerprint: string; store: StoreTenant }>());
+  const customerRoute = Boolean(pathname && (pathname.endsWith('/liff') || pathname.endsWith('/liff-preview')));
 
   // Detect `/[storeId]/...` route automatically
   const routeStoreId = useMemo(() => {
@@ -585,8 +602,16 @@ export function PosProvider({ children }: { children: React.ReactNode }) {
         setPlatform((prev) => {
           const normalizedStores: Record<string, StoreTenant> = {};
           for (const [id, st] of Object.entries(remoteStores)) {
-            normalizedStores[id] = normalizeStoreTenant(st, id);
+            const fingerprint = JSON.stringify(st);
+            const cached = remoteStoreCache.current.get(id);
+            if (cached?.fingerprint === fingerprint) { normalizedStores[id] = cached.store; continue; }
+            const normalized = normalizeStoreTenant(st, id);
+            const previous = prev.stores[id];
+            if (previous) normalized.db = reuseUnchangedMenu(previous.db, normalized.db);
+            normalizedStores[id] = normalized;
+            remoteStoreCache.current.set(id, { fingerprint, store: normalized });
           }
+          for (const id of remoteStoreCache.current.keys()) if (!normalizedStores[id]) remoteStoreCache.current.delete(id);
           const nextDefault =
             normalizedStores[prev.defaultStoreId]
               ? prev.defaultStoreId
@@ -598,7 +623,7 @@ export function PosProvider({ children }: { children: React.ReactNode }) {
           };
           platformRef.current = next;
           try {
-            window.localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
+            if (!customerRoute) window.localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
           } catch {
             // ignore quota
           }
@@ -631,7 +656,7 @@ export function PosProvider({ children }: { children: React.ReactNode }) {
       unsubStores?.();
       unsubMeta?.();
     };
-  }, [hydrated]);
+  }, [hydrated, customerRoute]);
 
   const commitPlatform = useCallback(
     (
@@ -1144,6 +1169,12 @@ export function PosProvider({ children }: { children: React.ReactNode }) {
 
   const checkoutOrder = useCallback(
     async (payload: CheckoutPayload): Promise<CheckoutResult> => {
+      if (payload.appliedVoucherId) {
+        const member = dbRef.current.members.find((m) => m.phone === payload.memberPhone?.trim());
+        const voucher = member?.vouchers?.find((v) => v.id === payload.appliedVoucherId);
+        const issue = voucher ? voucherIssue(voucher, payload.items, dbRef.current.products) : '請重新確認會員優惠券';
+        if (issue) throw new Error(issue);
+      }
       const actor =
         dbRef.current.employees.find((e) => e.id === currentEmployeeId) ??
         dbRef.current.employees[0];
@@ -1381,12 +1412,18 @@ export function PosProvider({ children }: { children: React.ReactNode }) {
       lineUserId?: string;
       pickupAt?: number;
       needsUtensils?: boolean;
+      voucherId?: string;
     }): Promise<Order> => {
       const now = Date.now();
       const settings = dbRef.current.settings;
-      const { subtotal, total, pointsEarned } = calculateOrderTotals(
-        payload.items,
-        { type: 'none', value: 0 },
+      const member = dbRef.current.members.find((m) => m.phone === payload.memberPhone?.trim());
+      const voucher = payload.voucherId ? member?.vouchers?.find((v) => v.id === payload.voucherId) : undefined;
+      if (payload.voucherId && !voucher) throw new Error('找不到此會員的優惠券');
+      const prepared = voucher ? applyVoucher(voucher, payload.items, dbRef.current.products) : { items: payload.items, discount: { type: 'none' as const, value: 0 } };
+      const orderItems = prepared.items;
+      const { subtotal, discount, total, pointsEarned } = calculateOrderTotals(
+        orderItems,
+        prepared.discount,
         0,
         settings.pointsEarnPerAmount,
         settings.pointsRedeemValue
@@ -1397,7 +1434,7 @@ export function PosProvider({ children }: { children: React.ReactNode }) {
       commitState((prev) => {
         const seqStr = String(prev.orderSequence).padStart(3, '0');
         const nextProducts = prev.products.map((prod) => {
-          const orderedQty = payload.items
+          const orderedQty = orderItems
             .filter((i) => i.productId === prod.id)
             .reduce((s, i) => s + i.quantity, 0);
           return orderedQty > 0
@@ -1411,7 +1448,7 @@ export function PosProvider({ children }: { children: React.ReactNode }) {
         const phone = payload.memberPhone?.trim();
 
         if (phone || payload.lineUserId) {
-          const itemPointsRedeemed = payload.items.reduce(
+          const itemPointsRedeemed = orderItems.reduce(
             (sum, i) => sum + (i.redeemWithPoints || 0),
             0
           );
@@ -1424,6 +1461,7 @@ export function PosProvider({ children }: { children: React.ReactNode }) {
             const nextPoints = Math.max(0, existing.points - itemPointsRedeemed + pointsEarned);
             boundMember = {
               ...existing,
+              vouchers: payload.voucherId ? (existing.vouchers ?? []).map((v) => v.id === payload.voucherId ? { ...v, status: 'used' as const } : v) : existing.vouchers,
               lineUserId: payload.lineUserId || existing.lineUserId,
               points: nextPoints,
               totalSpent: existing.totalSpent + total,
@@ -1483,10 +1521,12 @@ export function PosProvider({ children }: { children: React.ReactNode }) {
           source: 'liff',
           pickupAt: payload.pickupAt,
           needsUtensils: payload.needsUtensils,
-          items: payload.items,
+          items: orderItems,
           subtotal,
-          discount: 0,
-          pointsUsed: payload.items.reduce((sum, i) => sum + (i.redeemWithPoints || 0), 0),
+          discount,
+          discountConfig: prepared.discount,
+          appliedVoucherId: payload.voucherId,
+          pointsUsed: orderItems.reduce((sum, i) => sum + (i.redeemWithPoints || 0), 0),
           pointsEarned,
           total,
           paymentMethod: 'cash',
@@ -1678,16 +1718,17 @@ export function PosProvider({ children }: { children: React.ReactNode }) {
   );
 
   const markOrderPaid = useCallback(
-    (orderId: string, paymentMethod: PaymentMethod, cashReceived?: number, membership?: { phone: string; name?: string }) => {
+    (orderId: string, paymentMethod: PaymentMethod, cashReceived?: number, membership?: { phone: string; name?: string; voucherId?: string }) => {
       commitState((prev) => {
         const order = prev.orders.find((o) => o.id === orderId);
         if (!order || order.paid === true) return prev;
         let members = prev.members;
         let transactions = prev.pointTransactions;
         let member = order.memberId ? members.find((m) => m.id === order.memberId) : undefined;
+        if (!member && membership?.phone) member = members.find((m) => m.phone === membership.phone.trim());
         let earned = order.pointsEarned;
         const phone = membership?.phone.trim();
-        if (!member && phone) {
+        if (!order.memberId && phone) {
           earned = Math.floor(order.total / Math.max(1, prev.settings.pointsEarnPerAmount));
           const existing = members.find((m) => m.phone === phone);
           member = existing ? { ...existing, points: existing.points + earned, totalSpent: existing.totalSpent + order.total } : {
@@ -1699,6 +1740,10 @@ export function PosProvider({ children }: { children: React.ReactNode }) {
           if (earned > 0) transactions = [{ id: makeId('ptx'), memberId: member.id, delta: earned,
             balanceAfter: member.points, reason: `門市結帳集點 (#${order.orderNumber})`, orderNumber: order.orderNumber, createdAt: Date.now() }, ...transactions];
         }
+        if (member && membership?.voucherId) {
+          const voucherId = membership.voucherId;
+          members = members.map((m) => m.id === member!.id ? { ...m, vouchers: (m.vouchers ?? []).map((v) => v.id === voucherId ? { ...v, status: 'used' as const } : v) } : m);
+        }
         return {
         ...prev, members, pointTransactions: transactions,
         orders: prev.orders.map((ord) =>
@@ -1709,6 +1754,7 @@ export function PosProvider({ children }: { children: React.ReactNode }) {
                 memberName: member?.name || ord.memberName,
                 memberPhone: member?.phone || ord.memberPhone,
                 pointsEarned: earned,
+                appliedVoucherId: membership?.voucherId ?? ord.appliedVoucherId,
                 paid: true,
                 paidAt: Date.now(),
                 paymentMethod,
@@ -1759,6 +1805,7 @@ export function PosProvider({ children }: { children: React.ReactNode }) {
           ...prev,
           products: nextProducts,
           orders: nextOrders,
+          members: target.appliedVoucherId ? prev.members.map((m) => m.id === target.memberId ? { ...m, vouchers: (m.vouchers ?? []).map((v) => v.id === target.appliedVoucherId ? { ...v, status: v.expiresAt > Date.now() ? 'available' as const : 'expired' as const } : v) } : m) : prev.members,
           auditLogs: appendAudit(
             prev.auditLogs,
             manager,
@@ -2065,6 +2112,7 @@ export function PosProvider({ children }: { children: React.ReactNode }) {
       minSpend: tpl.conditionType === 'conditional' ? Math.max(0, tpl.minSpend) : 0,
       conditionNote: tpl.conditionNote,
       rewardType: tpl.rewardType,
+      freeProductId: tpl.freeProductId,
       rewardValue: tpl.rewardValue,
       status: 'available',
       expiresAt: now + Math.max(1, tpl.validDays) * 86400000,
