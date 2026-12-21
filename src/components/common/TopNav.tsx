@@ -18,9 +18,11 @@ import { usePos } from '@/lib/store';
 
 interface TopNavProps {
   onOpenShiftSwitch?: () => void;
+  compact?: boolean;
+  className?: string;
 }
 
-export function TopNav({ onOpenShiftSwitch }: TopNavProps) {
+export function TopNav({ onOpenShiftSwitch, compact = false, className }: TopNavProps) {
   const pathname = usePathname();
   const { db, activeStoreId, currentEmployee, lockSystem, lowStockProducts, syncMode } =
     usePos();
@@ -35,10 +37,11 @@ export function TopNav({ onOpenShiftSwitch }: TopNavProps) {
   const isAdminActive = pathname === '/admin';
 
   return (
-    <header className="sticky top-0 z-30 glass-panel border-b border-stone-200/70 px-3 sm:px-5 py-2.5">
+    <header className={compact ? className : 'sticky top-0 z-30 glass-panel border-b border-stone-200/70 px-3 sm:px-5 py-2.5'}>
       <div className="max-w-[1600px] mx-auto flex flex-wrap items-center justify-between gap-2.5">
+        {compact && lowStockProducts.length > 0 && <Link href={`${settingHref}?tab=menu`} className="inline-flex items-center gap-1 px-2 py-1 bg-red-50 border border-red-200 text-red-700 text-xs font-semibold"><AlertTriangle size={15} />{lowStockProducts.length} 項低庫存</Link>}
         {/* Brand + Sync Pill */}
-        <div className="flex items-center gap-3">
+        {!compact && <div className="flex items-center gap-3">
           <Link
             href={posHref}
             className="flex items-center gap-2.5 group focus:outline-none focus-visible:ring-2 focus-visible:ring-amberwarm-600 rounded-2xl pr-2"
@@ -68,10 +71,10 @@ export function TopNav({ onOpenShiftSwitch }: TopNavProps) {
               <span className="tabular-nums">{lowStockProducts.length} 項低庫存</span>
             </Link>
           )}
-        </div>
+        </div>}
 
         {/* Store Scoped Navigation */}
-        <nav aria-label="主導覽列" className="flex flex-wrap items-center gap-1.5 bg-cream-200/70 p-1 rounded-2xl">
+        {!compact && <nav aria-label="主導覽列" className="flex flex-wrap items-center gap-1.5 bg-cream-200/70 p-1 rounded-2xl">
           <Link
             href={posHref}
             className={`inline-flex items-center gap-1.5 px-3.5 min-h-[40px] rounded-xl text-xs sm:text-sm font-bold transition-all cursor-pointer ${
@@ -121,7 +124,7 @@ export function TopNav({ onOpenShiftSwitch }: TopNavProps) {
             <Building2 className="w-4 h-4 shrink-0" />
             <span className="hidden md:inline">總後台</span>
           </Link>
-        </nav>
+        </nav>}
 
         {/* Employee Shift Controls */}
         <div className="flex items-center gap-2">

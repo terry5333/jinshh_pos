@@ -25,6 +25,8 @@ import {
 } from 'lucide-react';
 import { usePos, calculateOrderTotals } from '@/lib/store';
 import { TopNav } from '@/components/common/TopNav';
+import { PosRail } from '@/components/pos/PosRail';
+import styles from '@/components/pos/pos-workspace.module.css';
 import { AuthModal } from '@/components/auth/AuthModal';
 import { StoreOnboardingWizard } from '@/components/pos/StoreOnboardingWizard';
 import { ModifierModal } from '@/components/pos/ModifierModal';
@@ -84,6 +86,7 @@ export function StorePosWorkspace() {
   } = usePos();
 
   const [workspaceMode, setWorkspaceMode] = useState<WorkspaceMode>('tables');
+  const [focusedTable, setFocusedTable] = useState<string | null>(null);
   const [selectedTable, setSelectedTable] = useState<string | null>(null);
   const [preorderId, setPreorderId] = useState<string | null>(null);
   const [orderFilter, setOrderFilter] = useState<OrderFilter>('all');
@@ -549,8 +552,14 @@ export function StorePosWorkspace() {
   const onlineAccepting = db.settings.isOpen && db.settings.takeoutEnabled;
 
   return (
-    <div className="min-h-dvh flex flex-col bg-cream-100 pb-6">
-      <TopNav onOpenShiftSwitch={() => setShowShiftModal(true)} />
+    <div className={styles.shell}>
+      <PosRail storeId={activeStoreId} storeName={db.settings.storeName} kdsEnabled={db.settings.kdsEnabled !== false} lineCount={pendingLineCount}
+        active={workspaceMode === 'tables' || workspaceMode === 'pos' ? 'tables' : workspaceMode === 'orders' ? (orderFilter === 'line' ? 'line' : 'orders') : workspaceMode}
+        onTables={() => setWorkspaceMode('tables')} onHeld={() => setHeldDrawerOpen(true)}
+        onOrders={() => { setOrderFilter('all'); setWorkspaceMode('orders'); }}
+        onLine={() => { setOrderFilter('line'); setWorkspaceMode('orders'); }}
+        onReports={() => setWorkspaceMode('reports')} onShifts={() => setWorkspaceMode('shifts')} />
+      <div className={styles.content}>
 
       {activeStore && !activeStore.onboardingCompleted && <StoreOnboardingWizard />}
 
@@ -595,194 +604,72 @@ export function StorePosWorkspace() {
         </div>
       )}
 
-      {/* Top Intuitive Mode & Online Order Switch Bar */}
-      <div className="max-w-[1600px] w-full mx-auto px-3 sm:px-5 pt-3">
-        <div className="rounded-3xl bg-white/95 border border-stone-200/80 p-2.5 shadow-soft flex flex-wrap items-center justify-between gap-2.5">
-          <div className="flex flex-wrap items-center gap-1.5">
-            <button
-              type="button"
-              onClick={() => setWorkspaceMode('tables')}
-              className={`min-h-[44px] px-4 rounded-2xl text-xs sm:text-sm font-bold flex items-center gap-1.5 transition-all cursor-pointer ${
-                workspaceMode === 'tables'
-                  ? 'bg-espresso-900 text-white shadow-sm'
-                  : 'bg-cream-100 text-espresso-800 hover:bg-cream-200'
-              }`}
-            >
-              <LayoutGrid className="w-4 h-4" />
-              <span>桌位圖</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={handleSelectTakeout}
-              className={`min-h-[44px] px-4 rounded-2xl text-xs sm:text-sm font-bold flex items-center gap-1.5 transition-all cursor-pointer ${
-                workspaceMode === 'pos' && orderType === 'takeout'
-                  ? 'bg-amberwarm-600 text-white shadow-sm'
-                  : 'bg-cream-100 text-espresso-800 hover:bg-cream-200'
-              }`}
-            >
-              <ShoppingBag className="w-4 h-4" />
-              <span>外帶</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => {
-                setWorkspaceMode('orders');
-                setOrderFilter('all');
-              }}
-              className={`min-h-[44px] px-4 rounded-2xl text-xs sm:text-sm font-bold flex items-center gap-1.5 transition-all cursor-pointer ${
-                workspaceMode === 'orders'
-                  ? 'bg-espresso-900 text-white shadow-sm'
-                  : 'bg-cream-100 text-espresso-800 hover:bg-cream-200'
-              }`}
-            >
-              <ReceiptText className="w-4 h-4" />
-              <span>訂單管理</span>
-              {pendingLineCount > 0 && (
-                <span className="px-1.5 py-0.5 rounded-full bg-[#06C755] text-white text-[10px] font-extrabold tabular-nums">
-                  LINE {pendingLineCount}
-                </span>
-              )}
-            </button>
-
-            <button type="button" onClick={() => setWorkspaceMode('shifts')}
-              className={`min-h-[44px] px-4 rounded-2xl text-sm font-bold ${workspaceMode === 'shifts' ? 'bg-espresso-900 text-white' : 'bg-cream-100 text-espresso-800'}`}>開班／收班</button>
-
-            <button
-              type="button"
-              onClick={() => setWorkspaceMode('reports')}
-              className={`min-h-[44px] px-4 rounded-2xl text-xs sm:text-sm font-bold flex items-center gap-1.5 transition-all cursor-pointer ${
-                workspaceMode === 'reports'
-                  ? 'bg-espresso-900 text-white shadow-sm'
-                  : 'bg-cream-100 text-espresso-800 hover:bg-cream-200'
-              }`}
-            >
-              <BarChart3 className="w-4 h-4" />
-              <span>營業報表</span>
-            </button>
-          </div>
-
-          <div className="flex flex-wrap items-center gap-2 shrink-0">
-            <Link href={`/${encodeURIComponent(activeStoreId)}/liff?tab=order`} target="_blank" rel="noopener noreferrer" className="min-h-[44px] px-3 rounded-2xl border border-stone-300 bg-white text-xs font-bold flex items-center">開啟線上點餐</Link>
-            {/* Online Order Accept Toggle */}
-            <button
-              type="button"
-                onClick={() => {
-                const nextEnabled = !onlineAccepting;
-                updateSettings(
-                  { isOpen: true, takeoutEnabled: nextEnabled },
-                  actorForActions
-                );
-                showToast(
-                  nextEnabled
-                    ? '已開啟 LINE 線上點餐接單'
-                    : '已暫停 LINE 線上點餐（顧客僅能瀏覽菜單）'
-                );
-              }}
-              className={`min-h-[44px] px-3.5 rounded-2xl border text-xs font-bold flex items-center gap-2 transition-all cursor-pointer ${
-                onlineAccepting
-                  ? 'bg-emerald-50 border-emerald-300 text-emerald-800 hover:bg-emerald-100'
-                  : 'bg-red-50 border-red-200 text-red-700 hover:bg-red-100'
-              }`}
-            >
-              <Power className="w-3.5 h-3.5" />
-              <span>{onlineAccepting ? '線上接單：開啟中' : '線上接單：已暫停'}</span>
-            </button>
-
-            <Link
-              href={`/${activeStoreId}/setting`}
-              className="min-h-[44px] px-4 rounded-2xl bg-amberwarm-100 text-amberwarm-700 hover:bg-amberwarm-50 border border-amberwarm-200 text-xs sm:text-sm font-bold flex items-center gap-1.5"
-            >
-              <Settings className="w-4 h-4" />
-              <span>設定</span>
-            </Link>
-          </div>
+      <header className={styles.toolbar}>
+        <nav aria-label="點餐模式" className={styles.tabs}>
+          <button className={workspaceMode === 'tables' || (workspaceMode === 'pos' && orderType === 'dine-in') ? styles.tabActive : ''} onClick={() => setWorkspaceMode('tables')}>內用</button>
+          <button className={workspaceMode === 'pos' && orderType === 'takeout' && !phoneMode ? styles.tabActive : ''} onClick={handleSelectTakeout}>外帶</button>
+          <button className={workspaceMode === 'pos' && phoneMode ? styles.tabActive : ''} onClick={() => { handleSelectTakeout(); setPhoneMode(true); }}>電話</button>
+          <button className={workspaceMode === 'orders' && orderFilter === 'line' ? styles.tabActive : ''} onClick={() => { setOrderFilter('line'); setWorkspaceMode('orders'); }}>LINE</button>
+        </nav>
+        <div className="flex flex-wrap items-center gap-2">
+          <Link href={`/${encodeURIComponent(activeStoreId)}/liff?tab=order`} target="_blank" rel="noopener noreferrer" className={styles.secondary}>線上點餐</Link>
+          <button className={styles.secondary} onClick={() => {
+            const nextEnabled = !onlineAccepting;
+            updateSettings({ isOpen: true, takeoutEnabled: nextEnabled }, actorForActions);
+            showToast(nextEnabled ? '已開啟 LINE 線上點餐接單' : '已暫停 LINE 線上點餐');
+          }}><Power size={16} className="inline mr-1" />{onlineAccepting ? '線上接單中' : '線上已暫停'}</button>
+          <TopNav compact className={styles.utility} onOpenShiftSwitch={() => setShowShiftModal(true)} />
         </div>
-      </div>
+      </header>
 
-      <IncomingOrderAlert orders={db.orders} onAccept={acceptOrder} onOpen={(id) => {
+      <IncomingOrderAlert compact orders={db.orders} onAccept={acceptOrder} onOpen={(id) => {
         if (!openPreorder({ orderId: id })) showToast('此筆訂單目前無法載入');
       }} />
 
-      {/* MODE 1: INTERACTIVE FLOORPLAN TABLE MAP */}
-      {workspaceMode === 'tables' && (
-        <main className="flex-1 max-w-[1600px] w-full mx-auto p-3 sm:p-5 flex flex-col gap-4">
-          <div className="rounded-3xl bg-white/95 border border-stone-200/80 p-4 flex flex-wrap items-center justify-between gap-3 shadow-soft">
-            <div>
-              <h1 className="text-lg font-extrabold text-espresso-900">
-                門市桌位平面圖（點擊桌號立即入座／加點／結帳）
-              </h1>
-              <p className="text-xs text-espresso-500">
-紅色桌位有進行中或待收款訂單。點選桌位查看訂單，或掃描顧客結帳碼。
-              </p>
-            </div>
-            <div className="flex items-center gap-3 text-xs font-bold">
-              <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-cream-100 text-espresso-700">
-                <span className="w-2.5 h-2.5 rounded-full bg-stone-300" /> 空桌
-              </span>
-              <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-red-100 text-red-700">
-                <span className="w-2.5 h-2.5 rounded-full bg-red-600" /> 用餐／待收款
-              </span>
-            </div>
+      {workspaceMode === 'tables' && <main className={styles.floorLayout}>
+        <aside className={styles.ticket}>
+          <div className={styles.ticketHeading}><span>桌位訂單</span>{focusedTable && <button onClick={() => setFocusedTable(null)} aria-label="取消選桌">✕</button>}</div>
+          <div className={styles.ticketBody}>
+            {focusedTable ? <>
+              <div className={styles.ticketCard}><strong className="text-lg">{focusedTable}</strong><p className="text-sm text-neutral-600">{activeTables.find((t) => t.name === focusedTable)?.seats} 人桌</p></div>
+              {db.orders.filter((o) => isUnpaidDineOrder(o) && o.tableNo === focusedTable).map((o) => <article key={o.id} className={styles.ticketCard}>
+                <strong>單號 #{o.orderNumber}</strong>
+                {o.items.map((i) => <p key={i.id} className="text-sm mt-1">{i.productName} × {i.quantity}</p>)}
+                <p className="font-bold mt-2">NT${o.total.toLocaleString()}</p>
+                <button className={styles.secondary + ' w-full mt-2'} onClick={() => { if (!openPreorder({ orderId: o.id })) showToast('此筆訂單目前無法載入'); }}>載入 POS</button>
+              </article>)}
+            </> : <div className={styles.ticketEmpty}><span>請選擇桌位</span></div>}
           </div>
-
-          <TableScanner storeId={activeStoreId} onOrder={openPreorder} />
-          <div
-            className="relative flex-1 min-h-[460px] sm:min-h-[540px] rounded-4xl bg-white/85 border border-stone-200/90 shadow-soft overflow-hidden"
-            style={{
-              backgroundImage:
-                'radial-gradient(circle, rgba(168,162,158,0.28) 1px, transparent 1px)',
-              backgroundSize: '26px 26px',
-            }}
-          >
+          <div className={styles.ticketActions}>
+            <details className={styles.scannerDetails}><summary>掃描結帳碼</summary><TableScanner storeId={activeStoreId} onOrder={openPreorder} /></details>
+            {focusedTable && <>
+              <button className={styles.action} onClick={() => handleSelectTable(focusedTable)}>點餐／加點</button>
+              {Boolean(tableStats.get(focusedTable)?.unpaid) && <button className={styles.secondary} onClick={() => setSelectedTable(focusedTable)}>查看桌單／結帳</button>}
+            </>}
+          </div>
+        </aside>
+        <section className={styles.floor} aria-label="桌位平面圖">
+          <div className={styles.floorHeading}>全部桌位 <span className="ml-3 text-xs font-normal text-neutral-600">{activeTables.length} 桌</span></div>
+          <div className={styles.floorCanvas}>
             {activeTables.map((tbl) => {
               const stat = tableStats.get(tbl.name);
-              const busy = Boolean(stat && (stat.active > 0 || stat.unpaid > 0));
-              const isCircle = tbl.shape === 'circle';
-              return (
-                <button
-                  key={tbl.id}
-                  type="button"
-                  onClick={() => busy ? setSelectedTable(tbl.name) : handleSelectTable(tbl.name)}
-                  style={{
-                    left: `${tbl.x ?? 8}%`,
-                    top: `${tbl.y ?? 10}%`,
-                    width: `${tbl.width ?? 17}%`,
-                    height: `${tbl.height ?? 22}%`,
-                  }}
-                  className={`absolute flex flex-col items-center justify-center p-2 border-2 transition-all hover:-translate-y-0.5 active:scale-95 cursor-pointer ${
-                    isCircle ? 'rounded-full' : 'rounded-3xl'
-                  } ${
-                    busy
-                      ? 'bg-red-100 border-red-500 text-red-950 shadow-md'
-                      : 'bg-white border-stone-300 hover:border-espresso-900 text-espresso-900 shadow-soft'
-                  }`}
-                >
-                  <span className="text-base sm:text-xl font-extrabold leading-tight">
-                    {tbl.name}
-                  </span>
-                  <span className="text-[11px] font-semibold text-espresso-500 flex items-center gap-1 mt-0.5 tabular-nums">
-                    <Users className="w-3 h-3" />
-                    {tbl.seats}人
-                  </span>
-                  {busy && stat && (
-                    <span className="mt-1 px-2 py-0.5 rounded-full bg-red-700 text-white text-[10px] font-extrabold tabular-nums">
-                      {stat.count} 單 · ${stat.totalAmount}
-                    </span>
-                  )}
-                </button>
-              );
+              const busy = Boolean(stat?.unpaid);
+              return <button key={tbl.id} type="button" aria-pressed={focusedTable === tbl.name} onClick={() => setFocusedTable(tbl.name)}
+                onDoubleClick={() => busy ? setSelectedTable(tbl.name) : handleSelectTable(tbl.name)}
+                style={{ left: `${tbl.x ?? 8}%`, top: `${tbl.y ?? 10}%`, width: `${tbl.width ?? 17}%`, height: `${tbl.height ?? 22}%` }}
+                className={[styles.table, tbl.shape === 'circle' ? styles.tableCircle : '', busy ? styles.tableBusy : '', focusedTable === tbl.name ? styles.tableFocused : ''].join(' ')}>
+                <span className={styles.tableName}>{tbl.name}</span><span className={styles.tableSeats}>{busy ? `${stat?.count} 單 · ` : ''}{tbl.seats} 人</span>
+              </button>;
             })}
           </div>
-        </main>
-      )}
+        </section>
+      </main>}
 
       {/* MODE 2: DINE-IN & TAKEOUT COUNTER ORDERING */}
       {workspaceMode === 'pos' && (
-        <main className="flex-1 max-w-[1600px] w-full mx-auto p-3 sm:p-5 grid grid-cols-1 lg:grid-cols-12 gap-4 lg:gap-5 lg:h-[calc(100dvh-195px)]">
+        <main className={styles.counterLayout + ' flex-1 w-full p-3 sm:p-4 grid grid-cols-1 lg:grid-cols-[minmax(280px,32%)_minmax(0,1fr)] gap-3 lg:h-[calc(100dvh-85px)]'}>
           {/* Left Menu Area */}
-          <section aria-label="商品目錄" className="lg:col-span-8 flex flex-col min-h-0 gap-3.5">
+          <section aria-label="商品目錄" className={styles.counterMenu + ' lg:col-start-2 lg:row-start-1 flex flex-col min-h-0 gap-3'}>
             {preorderId && <div className="rounded-2xl border border-red-200 bg-red-50 p-3 text-sm font-bold text-red-900 flex justify-between gap-2">已載入 {tableNo} 的預點單 #{db.orders.find((o) => o.id === preorderId)?.orderNumber} · 結帳將更新原訂單
               <button className="underline shrink-0" onClick={() => { resetCart(); setWorkspaceMode('tables'); }}>退出預點</button></div>}
             {phoneMode && <div className="rounded-2xl bg-white border border-stone-200 p-4 space-y-2">
@@ -975,7 +862,7 @@ export function StorePosWorkspace() {
           </section>
 
           {/* Right Cart Panel */}
-          <section className="lg:col-span-4 lg:h-full min-h-[460px]">
+          <section className={styles.counterCart + ' lg:col-start-1 lg:row-start-1 lg:h-full min-h-[460px]'}>
             <CartPanel
               preorder={Boolean(preorderId)}
               voucherAlreadyApplied={Boolean(preorderId && db.orders.find((o) => o.id === preorderId)?.appliedVoucherId)}
@@ -1333,6 +1220,7 @@ export function StorePosWorkspace() {
         defaultTab={completedReceipt?.defaultTab ?? 'kitchen'}
         onClose={() => setCompletedReceipt(null)}
       />
+      </div>
     </div>
   );
 }

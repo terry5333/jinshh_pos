@@ -4,7 +4,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { Bell, Volume2 } from 'lucide-react';
 import type { Order } from '@/types/pos';
 
-export function IncomingOrderAlert({ orders, onAccept, onOpen }: { orders: Order[]; onAccept: (id: string) => void; onOpen?: (id: string) => void }) {
+export function IncomingOrderAlert({ orders, onAccept, onOpen, compact = false }: { orders: Order[]; onAccept: (id: string) => void; onOpen?: (id: string) => void; compact?: boolean }) {
   const [enabled, setEnabled] = useState(false);
   const audio = useRef<AudioContext | null>(null);
   const pending = orders.filter((o) => o.status === 'pending');
@@ -46,8 +46,8 @@ export function IncomingOrderAlert({ orders, onAccept, onOpen }: { orders: Order
     } catch { setEnabled(false); }
   };
 
-  return <section className="max-w-[1600px] mx-auto w-full px-3 sm:px-5 pt-3">
-    <div className={`rounded-2xl border p-3 flex flex-wrap items-center gap-3 ${count ? 'bg-amber-50 border-amber-300' : 'bg-white border-stone-200'}`}>
+  return <section className={compact ? 'w-full' : 'max-w-[1600px] mx-auto w-full px-3 sm:px-5 pt-3'}>
+    <div className={`${compact ? 'border-b px-4 py-1.5' : 'rounded-2xl border p-3'} flex flex-wrap items-center gap-3 ${count ? 'bg-amber-50 border-amber-300' : 'bg-white border-stone-200'}`}>
       <Bell size={19} className="text-amber-700" />
       <strong className="text-sm">{count ? `${count} 筆訂單等待接單` : '目前沒有待接訂單'}</strong>
       {!enabled && <button type="button" onClick={() => void enableSound()} className="rounded-xl bg-espresso-900 text-white px-3 py-2 text-xs font-bold flex items-center gap-1"><Volume2 size={15} /> 開啟接單提示音</button>}

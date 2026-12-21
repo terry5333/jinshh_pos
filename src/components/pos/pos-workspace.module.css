@@ -1,0 +1,61 @@
+.shell { min-height: 100dvh; display: flex; background: #f0f0f0; color: #292929; }
+.content { min-width: 0; flex: 1; display: flex; flex-direction: column; }
+.rail { position: sticky; top: 0; height: 100dvh; flex: 0 0 92px; width: 92px; display: flex; flex-direction: column; background: #505050; color: #d4d4d4; z-index: 31; }
+.railClock { min-height: 55px; padding: 6px 4px; display: flex; flex-direction: column; align-items: center; justify-content: center; line-height: 1.15; color: #eee; font-size: 12px; border-bottom: 1px solid #666; }
+.railClock strong { font-size: 19px; font-variant-numeric: tabular-nums; }
+.railNav { overflow-y: auto; flex: 1; }
+.railNav button, .railNav a { width: 100%; min-height: 73px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 5px; font-size: 12px; font-weight: 700; color: #d5d5d5; border-bottom: 1px solid #5e5e5e; }
+.railNav button:hover, .railNav a:hover { background: #626262; color: white; }
+.railNav button.railActive { background: #f58200; color: white; }
+.railStore { padding: 12px 6px; font-size: 11px; font-weight: 700; text-align: center; overflow-wrap: anywhere; border-top: 1px solid #666; }
+.toolbar { position: sticky; top: 0; z-index: 25; min-height: 65px; display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px; padding: 8px 16px; background: #fff; border-bottom: 1px solid #d4d4d4; }
+.tabs { display: flex; flex-wrap: wrap; align-items: stretch; border: 1px solid #c9c9c9; border-radius: 4px; overflow: hidden; }
+.tabs button { min-width: 90px; min-height: 42px; padding: 8px 18px; background: #fff; border-right: 1px solid #ccc; font-size: 16px; font-weight: 700; color: #242424; }
+.tabs button:last-child { border-right: 0; }
+.tabs button:hover { background: #fff3e3; }
+.tabs button.tabActive { background: #f58200; color: white; }
+.utility { display: flex; align-items: center; }
+.floorLayout { flex: 1; min-height: calc(100dvh - 65px); display: grid; grid-template-columns: minmax(230px, 29%) minmax(0, 1fr); }
+.ticket { background: #eee; border-right: 1px solid #c8c8c8; display: flex; flex-direction: column; min-width: 0; }
+.ticketHeading, .floorHeading { height: 52px; display: flex; align-items: center; padding: 0 18px; border-bottom: 1px solid #c9c9c9; font-size: 16px; font-weight: 700; }
+.ticketHeading { justify-content: space-between; background: #f4f4f4; }
+.ticketBody { flex: 1; padding: 16px; }
+.ticketCard { background: #fff; border: 1px solid #ddd; padding: 14px; margin-bottom: 10px; }
+.ticketEmpty { min-height: 180px; display: grid; place-items: center; color: #686868; font-weight: 700; }
+.ticketActions { padding: 12px 16px; border-top: 1px solid #ccc; display: grid; gap: 8px; }
+.scannerDetails { font-size: 14px; }
+.scannerDetails summary { cursor: pointer; padding: 10px 4px; font-weight: 700; }
+.action { background: #f58200; color: white; min-height: 46px; padding: 8px 12px; font-weight: 700; border-radius: 4px; }
+.secondary { background: white; color: #333; min-height: 42px; padding: 8px 12px; font-weight: 700; border: 1px solid #bbb; border-radius: 4px; }
+.floor { min-width: 0; background: #d8d8d8; display: flex; flex-direction: column; }
+.floorHeading { background: #e4e4e4; color: #d66e00; position: relative; }
+.floorHeading::after { content: ''; position: absolute; left: 18px; bottom: 0; width: 66px; height: 3px; background: #f58200; }
+.floorCanvas { position: relative; flex: 1; min-height: 470px; overflow: hidden; }
+.table { position: absolute; display: flex; flex-direction: column; align-items: center; justify-content: space-around; background: #898989; color: white; border: 3px solid transparent; font-weight: 700; border-radius: 4px; transition: background .12s; }
+.table:hover, .tableFocused { border-color: #f58200; }
+.tableBusy { background: #c74b3d; }
+.tableCircle { border-radius: 50%; aspect-ratio: 1; height: auto !important; }
+.tableName { font-size: clamp(15px, 1.6vw, 25px); line-height: 1; }
+.tableSeats { font-size: clamp(11px, 1vw, 15px); font-weight: 500; }
+.counterLayout { background: #dedede; }
+.counterCart { min-width: 0; }
+.counterMenu { min-width: 0; }
+@media (max-width: 900px) {
+  .rail { flex-basis: 68px; width: 68px; }
+  .railNav button, .railNav a { min-height: 62px; font-size: 10px; }
+  .floorLayout { grid-template-columns: minmax(180px, 27%) minmax(0, 1fr); }
+  .tabs button { min-width: 65px; padding: 8px 12px; font-size: 14px; }
+}
+@media (max-width: 640px) {
+  .shell { flex-direction: column; }
+  .rail { position: static; width: 100%; height: auto; flex: none; flex-direction: row; align-items: center; }
+  .railClock, .railStore { display: none; }
+  .railNav { display: flex; overflow-x: auto; }
+  .railNav button, .railNav a { min-width: 65px; min-height: 54px; gap: 2px; }
+  .railNav svg { width: 18px; height: 18px; }
+  .toolbar { position: static; padding: 8px; }
+  .floorLayout { display: flex; flex-direction: column-reverse; min-height: 0; }
+  .floorCanvas { min-height: 350px; }
+  .ticket { border-right: 0; }
+  .ticketEmpty { min-height: 60px; }
+}
