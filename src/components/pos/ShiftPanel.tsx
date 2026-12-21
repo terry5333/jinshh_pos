@@ -5,7 +5,7 @@ import { usePos } from '@/lib/store';
 import type { Order } from '@/types/pos';
 import { businessDate } from '@/lib/businessDay';
 
-export function ShiftPanel({ orders }: { orders: Order[] }) {
+export function ShiftPanel({ orders, onOpened }: { orders: Order[]; onOpened?: () => void }) {
   const { db, saveShift } = usePos();
   const shifts = [...(db.shifts ?? [])].sort((a, b) => b.startedAt - a.startedAt);
   const [cash, setCash] = useState('');
@@ -26,6 +26,7 @@ export function ShiftPanel({ orders }: { orders: Order[] }) {
         const now = Date.now();
         saveShift(current ? { ...current, endedAt: now, closingCash: amount } : { id: String(now), startedAt: now, openingCash: amount });
         setCash('');
+        if (!current) onOpened?.();
       }}>{current ? '確認收班' : '確認開班'}</button>
     </section>
     {shifts.map((shift) => {

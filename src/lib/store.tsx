@@ -12,6 +12,7 @@ import React, {
 import { usePathname } from 'next/navigation';
 import { applyVoucher, voucherIssue } from './voucherRules';
 import { hasTodayShift } from './businessDay';
+import { storeFingerprint } from './storeFingerprint';
 import { hashPattern } from './crypto';
 import {
   deleteStoreTenantRemote,
@@ -104,6 +105,7 @@ interface PosContextValue {
   hydrated: boolean;
   remoteReady: boolean;
   syncError: string | null;
+  retryStoreSync: () => void;
   syncMode: 'firebase' | 'local';
   syncAllLocalStoresToRemote: () => Promise<void>;
   currentEmployee: Employee | null;
@@ -465,6 +467,8 @@ export function PosProvider({ children }: { children: React.ReactNode }) {
   const syncMode: 'firebase' | 'local' = isFirebaseConfigured() ? 'firebase' : 'local';
   const hasHandledInitialRemoteRef = useRef(false);
   const remoteStoreCache = useRef(new Map<string, { fingerprint: string; store: StoreTenant }>());
+  const pendingStores = useRef(new Map<string, { store: StoreTenant; acknowledged: boolean; observed: boolean; failed: boolean }>());
+  const storeWriteQueues = useRef(new Map<string, Promise<void>>());
   const customerRoute = Boolean(pathname && (pathname.endsWith('/liff') || pathname.endsWith('/liff-preview')));
 
   // Detect `/[storeId]/...` route automatically
@@ -491,7 +495,6 @@ export function PosProvider({ children }: { children: React.ReactNode }) {
 
   const channelRef = useRef<BroadcastChannel | null>(null);
   const platformRef = useRef<PlatformDatabaseState>(platform);
-  platformRef.current = platform;
   const activeStoreIdRef = useRef<string>(activeStoreId);
   activeStoreIdRef.current = activeStoreId;
   const dbRef = useRef<PosDatabaseState>(db);
@@ -506,13 +509,67 @@ export function PosProvider({ children }: { children: React.ReactNode }) {
     }
   }, []);
 
+  const persistPendingStores = useCallback(() => {
+    try {
+      const stores = [...pendingStores.current.values()].map((entry) => entry.store);
+      if (stores.length) window.sessionStorage.setItem(`${STORAGE_KEY}:pending`, JSON.stringify(stores));
+      else window.sessionStorage.removeItem(`${STORAGE_KEY}:pending`);
+    } catch { /* Session storage may be unavailable. */ }
+  }, []);
+
+  const queueStoreWrite = useCallback((store: StoreTenant) => {
+    const entry = { store, acknowledged: false, observed: false, failed: false };
+    pendingStores.current.set(store.id, entry);
+    persistPendingStores();
+    const previous = storeWriteQueues.current.get(store.id) ?? Promise.resolve();
+    const write = previous.catch(() => undefined).then(() => pushStoreTenantRemote(store));
+    storeWriteQueues.current.set(store.id, write);
+    void write.then(() => {
+      if (pendingStores.current.get(store.id) === entry) {
+        entry.acknowledged = true;
+        if (entry.observed) { pendingStores.current.delete(store.id); persistPendingStores(); }
+      }
+      if (![...pendingStores.current.values()].some((item) => item.failed)) setSyncError(null);
+    }).catch((err) => {
+      if (pendingStores.current.get(store.id) === entry) {
+        entry.failed = true;
+        setSyncError(err instanceof Error ? err.message : String(err));
+      }
+    }).finally(() => {
+      if (storeWriteQueues.current.get(store.id) === write) storeWriteQueues.current.delete(store.id);
+    });
+  }, [persistPendingStores]);
+
+  const retryStoreSync = useCallback(() => {
+    if (![...pendingStores.current.values()].some((entry) => entry.failed)) {
+      window.location.reload(); return;
+    }
+    for (const entry of [...pendingStores.current.values()]) {
+      if (entry.failed) queueStoreWrite(entry.store);
+    }
+  }, [queueStoreWrite]);
+
+  const applyExternalPlatform = useCallback((raw: Partial<PlatformDatabaseState>) => {
+    const next = normalizePlatformState(raw);
+    for (const [id, entry] of pendingStores.current) next.stores[id] = entry.store;
+    platformRef.current = next;
+    setPlatform(next);
+  }, []);
+
   useEffect(() => {
     try {
+      if (isFirebaseConfigured()) {
+        const savedPending = JSON.parse(window.sessionStorage.getItem(`${STORAGE_KEY}:pending`) || '[]') as StoreTenant[];
+        if (Array.isArray(savedPending)) for (const store of savedPending) {
+          if (store?.id && store.db) pendingStores.current.set(store.id, { store, acknowledged: false, observed: false, failed: true });
+        }
+      }
       const saved = window.localStorage.getItem(STORAGE_KEY);
       if (saved) {
         const parsed = normalizePlatformState(
           JSON.parse(saved) as Partial<PlatformDatabaseState>
         );
+        for (const [id, entry] of pendingStores.current) parsed.stores[id] = entry.store;
         setPlatform(parsed);
         platformRef.current = parsed;
       } else {
@@ -543,9 +600,7 @@ export function PosProvider({ children }: { children: React.ReactNode }) {
       channelRef.current = ch;
       ch.onmessage = (event) => {
         if (event.data?.type === 'PLATFORM_UPDATE' && event.data.payload) {
-          setPlatform(
-            normalizePlatformState(event.data.payload as Partial<PlatformDatabaseState>)
-          );
+          applyExternalPlatform(event.data.payload as Partial<PlatformDatabaseState>);
         }
       };
     }
@@ -553,9 +608,7 @@ export function PosProvider({ children }: { children: React.ReactNode }) {
     const onStorage = (e: StorageEvent) => {
       if (e.key === STORAGE_KEY && e.newValue) {
         try {
-          setPlatform(
-            normalizePlatformState(JSON.parse(e.newValue) as Partial<PlatformDatabaseState>)
-          );
+          applyExternalPlatform(JSON.parse(e.newValue) as Partial<PlatformDatabaseState>);
         } catch {
           // ignore malformed external write
         }
@@ -567,23 +620,25 @@ export function PosProvider({ children }: { children: React.ReactNode }) {
       window.removeEventListener('storage', onStorage);
       channelRef.current?.close();
     };
-  }, []);
+  }, [applyExternalPlatform]);
 
   useEffect(() => {
     if (!hydrated || !isFirebaseConfigured()) return;
+    for (const entry of [...pendingStores.current.values()]) {
+      if (entry.failed) queueStoreWrite(entry.store);
+    }
     const unsubStores = subscribeAllStoresRemote(
       (remoteStores) => {
         setRemoteReady(true);
-        setSyncError(null);
+        if (![...pendingStores.current.values()].some((entry) => entry.failed)) setSyncError(null);
         const keys = Object.keys(remoteStores);
         if (keys.length === 0) {
+          if (pendingStores.current.size > 0) return;
           const localStores = Object.values(platformRef.current.stores);
           if (!hasHandledInitialRemoteRef.current && localStores.length > 0) {
             hasHandledInitialRemoteRef.current = true;
             for (const st of localStores) {
-              void pushStoreTenantRemote(st).catch((err) => {
-                setSyncError(err instanceof Error ? err.message : String(err));
-              });
+              queueStoreWrite(st);
             }
             void pushPlatformMetaRemote({
               defaultStoreId: platformRef.current.defaultStoreId || localStores[0].id,
@@ -593,17 +648,29 @@ export function PosProvider({ children }: { children: React.ReactNode }) {
             return;
           }
           hasHandledInitialRemoteRef.current = true;
-          setPlatform({
+          const empty = {
             stores: {},
             defaultStoreId: '',
             updatedAt: Date.now(),
-          });
+          };
+          platformRef.current = empty;
+          setPlatform(empty);
           return;
         }
         hasHandledInitialRemoteRef.current = true;
-        setPlatform((prev) => {
+        {
+          const prev = platformRef.current;
           const normalizedStores: Record<string, StoreTenant> = {};
           for (const [id, st] of Object.entries(remoteStores)) {
+            const pending = pendingStores.current.get(id);
+            if (pending) {
+              if (storeFingerprint(st) === storeFingerprint(pending.store)) {
+                pending.observed = true;
+                if (pending.acknowledged) { pendingStores.current.delete(id); persistPendingStores(); }
+              }
+              normalizedStores[id] = pending.store;
+              continue;
+            }
             const fingerprint = JSON.stringify(st);
             const cached = remoteStoreCache.current.get(id);
             if (cached?.fingerprint === fingerprint) { normalizedStores[id] = cached.store; continue; }
@@ -612,6 +679,9 @@ export function PosProvider({ children }: { children: React.ReactNode }) {
             if (previous) normalized.db = reuseUnchangedMenu(previous.db, normalized.db);
             normalizedStores[id] = normalized;
             remoteStoreCache.current.set(id, { fingerprint, store: normalized });
+          }
+          for (const [id, pending] of pendingStores.current) {
+            if (!normalizedStores[id]) normalizedStores[id] = pending.store;
           }
           for (const id of remoteStoreCache.current.keys()) if (!normalizedStores[id]) remoteStoreCache.current.delete(id);
           const nextDefault =
@@ -629,8 +699,8 @@ export function PosProvider({ children }: { children: React.ReactNode }) {
           } catch {
             // ignore quota
           }
-          return next;
-        });
+          setPlatform(next);
+        }
       },
       (err) => {
         setRemoteReady(true);
@@ -642,11 +712,12 @@ export function PosProvider({ children }: { children: React.ReactNode }) {
     const unsubMeta = subscribePlatformMetaRemote(
       (meta) => {
         if (meta.defaultStoreId) {
-          setPlatform((prev) =>
-            prev.stores[meta.defaultStoreId]
-              ? { ...prev, defaultStoreId: meta.defaultStoreId }
-              : prev
-          );
+          const prev = platformRef.current;
+          if (prev.stores[meta.defaultStoreId] && prev.defaultStoreId !== meta.defaultStoreId) {
+            const next = { ...prev, defaultStoreId: meta.defaultStoreId };
+            platformRef.current = next;
+            setPlatform(next);
+          }
         }
       },
       () => {
@@ -658,7 +729,7 @@ export function PosProvider({ children }: { children: React.ReactNode }) {
       unsubStores?.();
       unsubMeta?.();
     };
-  }, [hydrated, customerRoute]);
+  }, [hydrated, customerRoute, queueStoreWrite, persistPendingStores]);
 
   const commitPlatform = useCallback(
     (
@@ -676,12 +747,7 @@ export function PosProvider({ children }: { children: React.ReactNode }) {
       }
       if (isFirebaseConfigured()) {
         if (changedStoreId && next.stores[changedStoreId]) {
-          void pushStoreTenantRemote(next.stores[changedStoreId])
-            .then(() => setSyncError(null))
-            .catch((err) => {
-              setSyncError(err instanceof Error ? err.message : String(err));
-              console.warn('Firestore store push failed:', err);
-            });
+          queueStoreWrite(next.stores[changedStoreId]);
           if (changedStoreId === next.defaultStoreId) {
             void pushPosStateRemote(next.stores[changedStoreId].db).catch(() => {
               // ignore mirror error
@@ -698,7 +764,7 @@ export function PosProvider({ children }: { children: React.ReactNode }) {
       }
       return next;
     },
-    []
+    [queueStoreWrite]
   );
 
   const commitStore = useCallback(
@@ -2556,7 +2622,7 @@ export function PosProvider({ children }: { children: React.ReactNode }) {
         storeIds: allStores.map((s) => s.id),
         updatedAt: Date.now(),
       });
-      setSyncError(null);
+        if (![...pendingStores.current.values()].some((entry) => entry.failed)) setSyncError(null);
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
       setSyncError(msg);
@@ -2595,6 +2661,7 @@ export function PosProvider({ children }: { children: React.ReactNode }) {
     hydrated,
     remoteReady,
     syncError,
+    retryStoreSync,
     syncMode,
     syncAllLocalStoresToRemote,
     currentEmployee,

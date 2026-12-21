@@ -73,6 +73,8 @@ export function StorePosWorkspace() {
     activeStore,
     storeNotFound,
     hydrated,
+    syncError,
+    retryStoreSync,
     currentEmployee,
     checkoutOrder,
     holdOrder,
@@ -574,6 +576,10 @@ export function StorePosWorkspace() {
         onLine={() => { setOrderFilter('line'); setWorkspaceMode('orders'); }}
         onReports={() => setWorkspaceMode('reports')} onShifts={() => setWorkspaceMode('shifts')} />
       <div className={styles.content}>
+      {syncError && <div role="alert" className="flex flex-wrap items-center justify-between gap-2 bg-red-50 border-b border-red-200 px-4 py-3 text-sm text-red-800">
+        <span>門市資料同步失敗，變更尚未確認送達其他裝置。{syncError}</span>
+        <button type="button" onClick={retryStoreSync} className="rounded-xl border border-red-300 bg-white px-3 py-2 font-bold">重試同步</button>
+      </div>}
 
       {activeStore && !activeStore.onboardingCompleted && <StoreOnboardingWizard />}
 
@@ -631,7 +637,7 @@ export function StorePosWorkspace() {
         if (!openPreorder({ orderId: id })) showToast('此筆訂單目前無法載入');
       }} />}
 
-      {!shiftReady && workspaceMode !== 'shifts' && workspaceMode !== 'orders' && <div className="w-full"><p className="mx-auto max-w-4xl px-4 pt-5 text-sm font-bold text-amberwarm-700">請完成今日開班後使用 POS。若昨日尚未收班，請先完成收班。</p><ShiftPanel orders={db.orders} /></div>}
+      {!shiftReady && workspaceMode !== 'shifts' && workspaceMode !== 'orders' && <div className="w-full"><p className="mx-auto max-w-4xl px-4 pt-5 text-sm font-bold text-amberwarm-700">請完成今日開班後使用 POS。若昨日尚未收班，請先完成收班。</p><ShiftPanel orders={db.orders} onOpened={() => { setClockNow(Date.now()); setWorkspaceMode('tables'); }} /></div>}
 
       {shiftReady && workspaceMode === 'tables' && <main className={styles.floorLayout}>
         <aside className={styles.ticket}>
@@ -1159,7 +1165,7 @@ export function StorePosWorkspace() {
       {workspaceMode === 'reports' && <SalesReport orders={db.orders} onDailyReport={() => {
         void triggerDailyReportLine(actorForActions).then(() => showToast('已觸發今日報表推播'));
       }} />}
-      {workspaceMode === 'shifts' && <ShiftPanel orders={db.orders} />}
+      {workspaceMode === 'shifts' && <ShiftPanel orders={db.orders} onOpened={() => { setClockNow(Date.now()); setWorkspaceMode('tables'); }} />}
 
       {shiftReady && selectedTable && <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4" role="dialog" aria-modal="true" aria-label="桌位訂單">
         <section className="w-full max-w-lg max-h-[85dvh] overflow-y-auto rounded-3xl bg-white p-5 space-y-3">
